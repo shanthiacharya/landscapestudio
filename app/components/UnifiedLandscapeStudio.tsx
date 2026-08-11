@@ -1,0 +1,1354 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import {
+  Link,
+  FolderClock,
+  Sparkles,
+  RotateCcw,
+  Check,
+  Loader2,
+  Eye,
+  TreePine,
+  DollarSign,
+  Wand2,
+  X,
+  Sprout,
+  Download,
+  Info,
+  ArrowRight,
+  Compass,
+  Maximize2,
+  ArrowLeft,
+  FileText,
+  Save,
+  CheckCircle2
+} from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { pdf } from '@react-pdf/renderer';
+import { ExpertLandscapeDesign, PlantItem, HardscapeItem } from '@/lib/types';
+import { EstimateDocument } from './pdf/EstimateDocument';
+import { useAuth } from './AuthProvider';
+import { IntakeForm } from './IntakeForm';
+import { RefinePanel } from './RefinePanel';
+
+// Transformed 3D Render Image Assets
+const modernZenRender = '/images/modern_zen_render_1786145449715.jpg';
+const japaneseZenRender = '/images/japanese_zen_render_1786145460146.jpg';
+const mediterraneanRender = '/images/mediterranean_render_1786145469677.jpg';
+const englishCottageRender = '/images/english_cottage_render_1786145479180.jpg';
+
+// Fallback when real Gemini image generation is unavailable: picks a canned
+// stock image by keyword-matching style/prompt. Only used when renderedImageUrl is null.
+const getFallbackRenderImage = (selectedStyle: string, promptText: string) => {
+  const lowerStyle = selectedStyle.toLowerCase();
+  const lowerPrompt = promptText.toLowerCase();
+
+  if (lowerStyle.includes('japanese') || lowerPrompt.includes('bamboo') || lowerPrompt.includes('pebble')) {
+    return japaneseZenRender;
+  }
+  if (lowerStyle.includes('mediterranean') || lowerPrompt.includes('mediterranean') || lowerPrompt.includes('terracotta') || lowerPrompt.includes('olive')) {
+    return mediterraneanRender;
+  }
+  if (lowerStyle.includes('cottage') || lowerPrompt.includes('cottage') || lowerPrompt.includes('rose') || lowerPrompt.includes('foxglove')) {
+    return englishCottageRender;
+  }
+  if (lowerStyle.includes('desert') || lowerStyle.includes('xeriscape') || lowerPrompt.includes('cactus') || lowerPrompt.includes('succulent')) {
+    return 'https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?auto=format&fit=crop&w=1200&q=80';
+  }
+  if (lowerStyle.includes('rooftop') || lowerStyle.includes('urban') || lowerPrompt.includes('rooftop')) {
+    return 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?auto=format&fit=crop&w=1200&q=80';
+  }
+  return modernZenRender;
+};
+
+interface SamplePastImage {
+  id: string;
+  title: string;
+  url: string;
+  style: string;
+  date: string;
+}
+
+const SAMPLE_PAST_IMAGES: SamplePastImage[] = [
+  {
+    id: '1',
+    title: 'Suburban Backyard Lawn',
+    url: 'https://images.unsplash.com/photo-1684867430916-ede9dc95eca5?auto=format&fit=crop&w=1200&q=80',
+    style: 'Modern Grass Patio',
+    date: '2 days ago',
+  },
+  {
+    id: '2',
+    title: 'Unfinished Patio Yard',
+    url: 'https://images.unsplash.com/photo-1591709887107-230fe6d1eeea?auto=format&fit=crop&w=1200&q=80',
+    style: 'Zen Stone Oasis',
+    date: '1 week ago',
+  },
+  {
+    id: '3',
+    title: 'Sloped Garden Canvas',
+    url: 'https://images.unsplash.com/photo-1585320806297-9794b3e4eeae?auto=format&fit=crop&w=1200&q=80',
+    style: 'Mediterranean Terraces',
+    date: '2 weeks ago',
+  },
+  {
+    id: '4',
+    title: 'Modern Courtyard Space',
+    url: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=80',
+    style: 'Urban Rooftop',
+    date: '1 month ago',
+  },
+];
+
+interface UnifiedLandscapeStudioProps {
+  onBackToHome?: () => void;
+}
+
+export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
+  onBackToHome,
+}) => {
+  const router = useRouter();
+  const { user } = useAuth();
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [renderedImageUrl, setRenderedImageUrl] = useState<string | null>(null);
+
+  // Main Canvas & Image Upload State
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
+  const [selectedImageTitle, setSelectedImageTitle] = useState<string>('');
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadStep, setUploadStep] = useState<number>(0);
+
+  // Modals
+  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [linkInput, setLinkInput] = useState('');
+  const [showPastModal, setShowPastModal] = useState(false);
+
+  // Studio Viewport Tabs
+  const [activeViewportTab, setActiveViewportTab] = useState<'render3d' | 'blueprint2d' | 'nurseryCatalog' | 'costExport'>('render3d');
+  const [viewMode, setViewMode] = useState<'before' | 'after'>('after');
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  // Studio Control Sidebar States
+  const [describeText, setDescribeText] = useState('');
+  const [spaceType, setSpaceType] = useState('Backyard Patio');
+  const [dimensionMode, setDimensionMode] = useState<'preset' | 'custom'>('preset');
+  const [sizePreset, setSizePreset] = useState<'small' | 'medium' | 'large' | 'estate'>('medium');
+  const [length, setLength] = useState(40);
+  const [width, setWidth] = useState(30);
+  const [sunExposure, setSunExposure] = useState('full_sun');
+  const [style, setStyle] = useState('Modern Zen Oasis');
+  const [budget, setBudget] = useState(2500);
+  const [hardscapeMaterial, setHardscapeMaterial] = useState('Basalt Flagstone');
+
+  // Intake / Refine State
+  const [zip, setZip] = useState('');
+  const [maintenanceTolerance, setMaintenanceTolerance] = useState<'low' | 'medium' | 'high'>('medium');
+  const [yardUsers, setYardUsers] = useState<string[]>([]);
+
+  // Detailed 2D Blueprint & Plant Output Data
+  const [expertDesign, setExpertDesign] = useState<ExpertLandscapeDesign | null>(null);
+  const [selectedPlant, setSelectedPlant] = useState<PlantItem | null>(null);
+  const [selectedHardscape, setSelectedHardscape] = useState<HardscapeItem | null>(null);
+  const [plantFilter, setPlantFilter] = useState<'all' | 'low' | 'medium'>('all');
+
+  // Step Progress Handler for Uploads
+  const startUploadProcess = (imageUrl: string, title: string, file: File | null = null) => {
+    setIsUploading(true);
+    setUploadStep(1);
+    setSelectedImageFile(file);
+
+    setTimeout(() => setUploadStep(2), 500);
+    setTimeout(() => setUploadStep(3), 1000);
+    setTimeout(() => {
+      setUploadStep(4);
+      setSelectedImage(imageUrl);
+      setSelectedImageTitle(title);
+      setIsUploading(false);
+    }, 1500);
+  };
+
+  // Link Upload Handler
+  const handleLinkSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (linkInput.trim()) {
+      startUploadProcess(linkInput.trim(), 'Linked Image');
+      setShowLinkModal(false);
+      setLinkInput('');
+    }
+  };
+
+  const fileToBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result as string;
+        resolve(result.split(',')[1] || '');
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+  // Helper to set size presets
+  const applySizePreset = (presetKey: 'small' | 'medium' | 'large' | 'estate') => {
+    setSizePreset(presetKey);
+    setDimensionMode('preset');
+    if (presetKey === 'small') { setLength(20); setWidth(15); }
+    else if (presetKey === 'medium') { setLength(40); setWidth(30); }
+    else if (presetKey === 'large') { setLength(60); setWidth(40); }
+    else if (presetKey === 'estate') { setLength(100); setWidth(60); }
+  };
+
+  // Auto-estimate dimensions when space type changes if in preset mode
+  const handleSpaceTypeChange = (newSpace: string) => {
+    setSpaceType(newSpace);
+    if (dimensionMode === 'preset') {
+      if (newSpace === 'Side Courtyard' || newSpace === 'Rooftop Deck') {
+        applySizePreset('small');
+      } else if (newSpace === 'Backyard Patio' || newSpace === 'Front Lawn Entrance') {
+        applySizePreset('medium');
+      } else if (newSpace === 'Poolside Lounge' || newSpace === 'Sloped Terraced Yard') {
+        applySizePreset('large');
+      }
+    }
+  };
+
+  // Reset Settings
+  const handleResetSettings = () => {
+    setDescribeText('');
+    setSpaceType('Backyard Patio');
+    setDimensionMode('preset');
+    setSizePreset('medium');
+    setLength(40);
+    setWidth(30);
+    setSunExposure('full_sun');
+    setStyle('Modern Zen Oasis');
+    setBudget(2500);
+    setHardscapeMaterial('Basalt Flagstone');
+    setMaintenanceTolerance('medium');
+    setYardUsers([]);
+  };
+
+  // Main Design Generation Action (Triggers both 3D Render Concept & 2D Blueprint Schema)
+  const handleGenerate = async () => {
+    // selectedImage is guaranteed set by this point — IntakeForm / the link
+    // and sample modals all set it before this can be called.
+    const effectiveImageUrl = selectedImage || '';
+    const effectiveImageFile = selectedImageFile;
+
+    setIsGenerating(true);
+    setSelectedPlant(null);
+    setSelectedHardscape(null);
+    setRenderedImageUrl(null);
+
+    try {
+      const renderPrompt = describeText
+        ? `Transform this yard photo into a ${style} landscape design: ${describeText}. Preserve the original camera angle and perspective.`
+        : `Transform this yard photo into a photorealistic ${style} landscape design with ${hardscapeMaterial} hardscaping. Preserve the original camera angle and perspective.`;
+
+      const renderBody: Record<string, string> = { prompt: renderPrompt };
+      if (effectiveImageFile) {
+        renderBody.imageBase64 = await fileToBase64(effectiveImageFile);
+        renderBody.mimeType = effectiveImageFile.type || 'image/jpeg';
+      } else {
+        renderBody.imageUrl = effectiveImageUrl;
+      }
+
+      const [designRes, renderRes] = await Promise.all([
+        fetch('/api/generate-expert-design', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mood: style,
+            length: Number(length),
+            width: Number(width),
+            sun_exposure: sunExposure,
+            zip,
+            maintenance_tolerance: maintenanceTolerance,
+            yard_users: yardUsers,
+            budget: Number(budget),
+            user_notes: describeText || `${spaceType} with ${hardscapeMaterial} hardscaping.`,
+          }),
+        }),
+        fetch('/api/generate-render', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(renderBody),
+        }),
+      ]);
+
+      const data = await designRes.json();
+      if (data.design) {
+        setExpertDesign(data.design);
+      }
+
+      const renderData = await renderRes.json();
+      if (renderData.success && renderData.imageUrl) {
+        setRenderedImageUrl(renderData.imageUrl);
+      }
+    } catch (err) {
+      console.error("Failed to generate design layout:", err);
+    } finally {
+      setIsGenerating(false);
+      setViewMode('after');
+    }
+  };
+
+  // Auto-generate the first time a photo is set (via IntakeForm, the link
+  // modal, or the sample-image modal) — not on mount, since there's no
+  // photo yet until the user submits the intake form.
+  useEffect(() => {
+    if (selectedImage && !expertDesign && !isGenerating) {
+      handleGenerate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedImage]);
+
+  const handleDownloadPdfEstimate = async () => {
+    if (!expertDesign) return;
+
+    const blob = await pdf(
+      <EstimateDocument
+        design={expertDesign}
+        style={style}
+        budget={budget}
+        length={length}
+        width={width}
+      />
+    ).toBlob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${expertDesign.design_name.toLowerCase().replace(/\s+/g, '_')}_estimate.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveDesign = async () => {
+    if (!expertDesign) return;
+
+    if (!user) {
+      router.push('/login');
+      return;
+    }
+
+    setIsSaving(true);
+    setSaveMessage(null);
+    try {
+      const res = await fetch('/api/designs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          design_name: expertDesign.design_name,
+          design_data: expertDesign,
+          input_params: { mood: style, length, width, sun_exposure: sunExposure, zip, maintenance_tolerance: maintenanceTolerance, yard_users: yardUsers, budget },
+          render_image_url: renderedImageUrl,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || 'Failed to save design.');
+      }
+      setSaveMessage('Design saved!');
+    } catch (err) {
+      setSaveMessage(err instanceof Error ? err.message : 'Failed to save design.');
+    } finally {
+      setIsSaving(false);
+      setTimeout(() => setSaveMessage(null), 4000);
+    }
+  };
+
+  const filteredPlants = expertDesign?.plants.filter(p => {
+    if (plantFilter === 'all') return true;
+    return p.water_needs === plantFilter;
+  }) || [];
+
+  return (
+    <div className="min-h-screen bg-surface text-on-surface font-sans-body pb-20">
+
+      {/* Top Workspace Header Bar */}
+      <div className="bg-on-surface text-white border-b border-outline/30 sticky top-0 z-30 shadow-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+
+          <div className="flex items-center gap-4">
+            {onBackToHome && (
+              <button
+                onClick={onBackToHome}
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-surface-container-low text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Home Page</span>
+              </button>
+            )}
+
+            <div className="hidden sm:flex items-center gap-2 border-l border-white/20 pl-4">
+              <TreePine className="w-5 h-5 text-inverse-primary" />
+              <span className="font-serif-display font-bold text-sm tracking-tight text-surface">
+                Landscape Studio AI Workspace
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            {selectedImage && (
+              <button
+                onClick={() => {
+                  setSelectedImage(null);
+                  setSelectedImageFile(null);
+                  setExpertDesign(null);
+                  setRenderedImageUrl(null);
+                  setZip('');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-inverse-primary" />
+                <span>New Project Canvas</span>
+              </button>
+            )}
+          </div>
+
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+
+        {/* Main Title & Subtitle */}
+        <div className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container-low border border-outline/20 text-xs font-semibold text-secondary mb-2">
+              <Sparkles className="w-3.5 h-3.5 text-primary" />
+              <span>Unified 3D & 2D Architectural Design Studio</span>
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-normal font-serif-display text-on-surface tracking-tight">
+              Outdoor Landscape Redesign Studio
+            </h1>
+            <p className="text-sm text-on-surface-variant mt-1 max-w-2xl">
+              Upload your yard photo or select a sample canvas to instantly render photorealistic 3D visual transformations, 2D scaled spatial blueprints, and contractor cost estimates.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleResetSettings}
+              className="text-xs font-semibold text-secondary hover:text-primary bg-surface-container-low px-3.5 py-2 rounded-xl border border-outline/20 transition-colors flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Settings</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Main Grid: Viewport (Left 7-8 cols) & Control Sidebar (Right 4-5 cols) */}
+        <div className="grid lg:grid-cols-12 gap-8 items-start">
+
+          {/* ==================== LEFT CANVAS VIEWPORT ==================== */}
+          <div className="lg:col-span-7 xl:col-span-8 bg-white border border-outline/25 rounded-3xl p-6 sm:p-8 shadow-sm min-h-[620px] flex flex-col justify-between relative overflow-hidden">
+
+            {/* STATE 1: Upload Step Progress Animation */}
+            {isUploading && (
+              <div className="w-full max-w-md mx-auto space-y-6 text-center py-16 my-auto">
+                <div className="w-16 h-16 rounded-2xl bg-surface-container-low text-primary flex items-center justify-center mx-auto shadow-inner animate-pulse">
+                  <Loader2 className="w-8 h-8 animate-spin" />
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="text-2xl font-bold font-serif-display text-on-surface">
+                    Processing Yard Canvas
+                  </h3>
+                  <p className="text-xs text-on-surface-variant">
+                    Calibrating spatial 3D mesh and microclimate parameters...
+                  </p>
+                </div>
+
+                <div className="space-y-3 bg-surface p-4 rounded-2xl border border-outline/20 text-left">
+                  <div className={`flex items-center justify-between text-xs font-medium ${uploadStep >= 1 ? 'text-primary font-semibold' : 'text-outline'}`}>
+                    <span className="flex items-center gap-2">
+                      {uploadStep > 1 ? <Check className="w-4 h-4 text-tertiary" /> : <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />}
+                      Step 1: Uploading & validating format
+                    </span>
+                    <span className="font-mono text-[10px]">{uploadStep >= 1 ? '100%' : '0%'}</span>
+                  </div>
+
+                  <div className={`flex items-center justify-between text-xs font-medium ${uploadStep >= 2 ? 'text-primary font-semibold' : 'text-outline'}`}>
+                    <span className="flex items-center gap-2">
+                      {uploadStep > 2 ? <Check className="w-4 h-4 text-tertiary" /> : uploadStep === 2 ? <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> : <div className="w-3.5 h-3.5" />}
+                      Step 2: Scanning yard boundaries & sun exposure
+                    </span>
+                    <span className="font-mono text-[10px]">{uploadStep >= 2 ? '100%' : '0%'}</span>
+                  </div>
+
+                  <div className={`flex items-center justify-between text-xs font-medium ${uploadStep >= 3 ? 'text-primary font-semibold' : 'text-outline'}`}>
+                    <span className="flex items-center gap-2">
+                      {uploadStep > 3 ? <Check className="w-4 h-4 text-tertiary" /> : uploadStep === 3 ? <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> : <div className="w-3.5 h-3.5" />}
+                      Step 3: Calibrating 3D depth spatial grid
+                    </span>
+                    <span className="font-mono text-[10px]">{uploadStep >= 3 ? '100%' : '0%'}</span>
+                  </div>
+
+                  <div className={`flex items-center justify-between text-xs font-medium ${uploadStep >= 4 ? 'text-tertiary font-semibold' : 'text-outline'}`}>
+                    <span className="flex items-center gap-2">
+                      {uploadStep >= 4 ? <Check className="w-4 h-4 text-tertiary" /> : <div className="w-3.5 h-3.5" />}
+                      Step 4: Studio Spatial Canvas Ready!
+                    </span>
+                    <span className="font-mono text-[10px]">{uploadStep >= 4 ? 'Ready' : 'Pending'}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* STATE 2: Start Your Project — minimal intake (photo + ZIP), everything else defaults */}
+            {!isUploading && !selectedImage && (
+              <IntakeForm
+                onSubmit={({ file, zip: submittedZip }) => {
+                  setZip(submittedZip);
+                  const url = URL.createObjectURL(file);
+                  startUploadProcess(url, file.name, file);
+                }}
+                onUseLink={() => setShowLinkModal(true)}
+                onUseSample={() => setShowPastModal(true)}
+              />
+            )}
+
+            {/* STATE 3: Loaded Image & Active Viewport Tabs */}
+            {!isUploading && selectedImage && (
+              <div className="w-full h-full flex flex-col space-y-4">
+
+                {/* Viewport Toolbar Navigation */}
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-surface-container-low p-2.5 rounded-2xl border border-outline/20 text-xs font-medium">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-tertiary animate-pulse" />
+                    <span className="font-bold text-on-surface">
+                      {selectedImageTitle || 'Selected Yard Canvas'}
+                    </span>
+                  </div>
+
+                  {/* Viewport Tabs: 3D Render, 2D CAD Blueprint, Nursery Catalog, Estimate */}
+                  <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-outline/20">
+                    <button
+                      onClick={() => setActiveViewportTab('render3d')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        activeViewportTab === 'render3d' ? 'bg-primary text-white shadow-2xs' : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>3D Render</span>
+                    </button>
+
+                    <button
+                      onClick={() => setActiveViewportTab('blueprint2d')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        activeViewportTab === 'blueprint2d' ? 'bg-primary text-white shadow-2xs' : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      <Compass className="w-3.5 h-3.5" />
+                      <span>2D CAD Blueprint</span>
+                    </button>
+
+                    <button
+                      onClick={() => setActiveViewportTab('nurseryCatalog')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        activeViewportTab === 'nurseryCatalog' ? 'bg-primary text-white shadow-2xs' : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      <TreePine className="w-3.5 h-3.5" />
+                      <span>Plants ({expertDesign?.plants.length || 0})</span>
+                    </button>
+
+                    <button
+                      onClick={() => setActiveViewportTab('costExport')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        activeViewportTab === 'costExport' ? 'bg-primary text-white shadow-2xs' : 'text-on-surface-variant hover:text-on-surface'
+                      }`}
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Cost Estimate</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* TAB CONTENT 1: 3D Render & Before/After Comparison */}
+                {activeViewportTab === 'render3d' && (
+                  <div className="space-y-4">
+                    <div className="relative rounded-2xl overflow-hidden border border-outline/20 bg-on-surface min-h-[380px] max-h-[480px] flex items-center justify-center group">
+
+                      {/* Before Mode */}
+                      {viewMode === 'before' ? (
+                        <>
+                          <img
+                            src={selectedImage}
+                            alt="Original Before Yard"
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute top-3 left-3 bg-on-surface/80 text-white text-[11px] font-semibold px-3 py-1 rounded-full backdrop-blur-xs flex items-center gap-1.5">
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Original Before Photo</span>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <img
+                            src={renderedImageUrl || getFallbackRenderImage(style, describeText)}
+                            alt="3D Redesign Render"
+                            className="w-full h-full object-cover filter contrast-[1.08] brightness-[1.02] transition-all duration-500"
+                          />
+
+                          <div className="absolute inset-0 bg-gradient-to-t from-on-surface/80 via-transparent to-transparent flex flex-col justify-between p-4 pointer-events-none">
+                            <div className="flex items-center justify-between">
+                              <div className="bg-primary text-white text-[11px] font-semibold px-3 py-1 rounded-full backdrop-blur-xs flex items-center gap-1.5 shadow-md">
+                                <Sparkles className="w-3.5 h-3.5 text-surface-container-low" />
+                                <span>{style} 3D Redesign Render</span>
+                              </div>
+                              <div className="bg-on-surface/80 text-surface-container-low text-[10px] font-mono px-2.5 py-1 rounded border border-white/20">
+                                {renderedImageUrl ? 'AI Spatial Transformation Applied' : 'Preview (sample render)'}
+                              </div>
+                            </div>
+
+                            {/* Pin Annotations on Rendered Photo */}
+                            <div className="relative h-full w-full pointer-events-auto">
+                              <div
+                                onClick={() => {
+                                  if (expertDesign?.plants?.[0]) setSelectedPlant(expertDesign.plants[0]);
+                                }}
+                                className="absolute top-[22%] left-[18%] bg-white/95 text-on-surface px-2.5 py-1.5 rounded-xl text-[10px] font-bold shadow-lg border border-outline/20 flex items-center gap-1.5 cursor-pointer hover:scale-105 transition-transform"
+                              >
+                                <Sprout className="w-3.5 h-3.5 text-tertiary" />
+                                <span>{expertDesign?.plants?.[0]?.common_name || 'Japanese Bloodgood Maple'}</span>
+                              </div>
+
+                              <div
+                                onClick={() => {
+                                  if (expertDesign?.hardscape?.[0]) setSelectedHardscape(expertDesign.hardscape[0]);
+                                }}
+                                className="absolute bottom-[30%] right-[22%] bg-white/95 text-on-surface px-2.5 py-1.5 rounded-xl text-[10px] font-bold shadow-lg border border-outline/20 flex items-center gap-1.5 cursor-pointer hover:scale-105 transition-transform"
+                              >
+                                <TreePine className="w-3.5 h-3.5 text-primary" />
+                                <span>{hardscapeMaterial} Patio</span>
+                              </div>
+
+                              <div className="absolute top-[28%] right-[15%] bg-white/95 text-on-surface px-2.5 py-1.5 rounded-xl text-[10px] font-bold shadow-lg border border-outline/20 flex items-center gap-1.5">
+                                <Sparkles className="w-3.5 h-3.5 text-primary" />
+                                <span className="capitalize">{expertDesign?.focal_point?.type ? expertDesign.focal_point.type.replace('_', ' ') : 'Basalt Stone Fire Bowl'}</span>
+                              </div>
+                            </div>
+
+                            <div className="text-white text-xs flex items-center justify-between bg-on-surface/80 p-3 rounded-xl border border-white/10 backdrop-blur-xs">
+                              <span>Est. Material Total: <strong className="text-emerald-400">${expertDesign?.estimated_cost?.total_materials.toLocaleString() || '1,850'}</strong></span>
+                              <span>Area: <strong>{length * width} sq ft</strong></span>
+                            </div>
+                          </div>
+                        </>
+                      )}
+
+                      {/* Before / After Toggle Buttons */}
+                      <div className="absolute bottom-4 left-4 z-20 flex items-center bg-white p-1 rounded-xl border border-outline/20 shadow-md">
+                        <button
+                          onClick={() => setViewMode('before')}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            viewMode === 'before' ? 'bg-on-surface text-white' : 'text-on-surface-variant hover:text-on-surface'
+                          }`}
+                        >
+                          Original
+                        </button>
+                        <button
+                          onClick={() => setViewMode('after')}
+                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            viewMode === 'after' ? 'bg-primary text-white' : 'text-on-surface-variant hover:text-on-surface'
+                          }`}
+                        >
+                          Rendered 3D
+                        </button>
+                      </div>
+
+                      {/* Loading overlay */}
+                      {isGenerating && (
+                        <div className="absolute inset-0 bg-on-surface/85 backdrop-blur-xs flex flex-col items-center justify-center text-white space-y-3 z-30">
+                          <Loader2 className="w-8 h-8 animate-spin text-inverse-primary" />
+                          <p className="text-sm font-semibold">Synthesizing Spatial 3D Transformation...</p>
+                          <p className="text-xs text-outline-variant">Applying climate species & hardscape layers</p>
+                        </div>
+                      )}
+
+                    </div>
+
+                    {/* Defaults Banner — shows what was assumed, one-tap shortcuts to the most common adjustments */}
+                    <div className="bg-surface-container-low p-3 rounded-xl border border-outline/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-on-surface-variant">
+                        <span className="font-semibold text-on-surface">Using:</span>{' '}
+                        {zip ? `ZIP ${zip}` : 'no ZIP set'} &middot; {maintenanceTolerance} maintenance &middot; ${budget.toLocaleString()} budget
+                        {yardUsers.length > 0 && <> &middot; {yardUsers.join(', ')}</>}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {!yardUsers.includes('Kids') && !yardUsers.includes('Pets') && (
+                          <button
+                            onClick={() => setYardUsers([...yardUsers, 'Kids', 'Pets'])}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary hover:border-primary/40 transition-colors cursor-pointer"
+                          >
+                            + Pets/kids
+                          </button>
+                        )}
+                        {maintenanceTolerance !== 'low' && (
+                          <button
+                            onClick={() => setMaintenanceTolerance('low')}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary hover:border-primary/40 transition-colors cursor-pointer"
+                          >
+                            Lower maintenance
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setBudget(budget === 2500 ? 5000 : 2500)}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary hover:border-primary/40 transition-colors cursor-pointer"
+                        >
+                          Different budget
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Interactive Prompt Refinement Bar */}
+                    <div className="bg-surface p-3.5 rounded-2xl border border-outline/20 space-y-2.5 text-left">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                          <Wand2 className="w-3.5 h-3.5 text-primary" />
+                          <span>Refine Redesign with Custom Prompt Instructions</span>
+                        </span>
+                        <span className="text-[10px] text-secondary">Type changes & click Re-render</span>
+                      </div>
+
+                      {/* Quick Prompt Refinement Chips */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newText = describeText ? `${describeText}, add Japanese Bloodgood Maple` : 'Add Japanese Bloodgood Maple';
+                            setDescribeText(newText);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                        >
+                          + Japanese Maple Tree
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newText = describeText ? `${describeText}, add Basalt Stone Fire Bowl` : 'Add Basalt Stone Fire Bowl';
+                            setDescribeText(newText);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                        >
+                          + Basalt Fire Bowl
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newText = describeText ? `${describeText}, add Stepping Stones & English Lavender` : 'Add Stepping Stones & English Lavender';
+                            setDescribeText(newText);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                        >
+                          + Stepping Stones & Lavender
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newText = describeText ? `${describeText}, add Bamboo Water Fountain` : 'Add Bamboo Water Fountain';
+                            setDescribeText(newText);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                        >
+                          + Water Fountain
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={describeText}
+                          onChange={(e) => setDescribeText(e.target.value)}
+                          placeholder="e.g. Add a crimson Japanese maple tree, stone fire bowl, and lavender borders..."
+                          className="flex-1 px-3 py-2 text-xs rounded-xl border border-outline/30 bg-white text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleGenerate}
+                          disabled={isGenerating}
+                          className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Re-render Transformation</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Quick Summary Card */}
+                    {expertDesign && (
+                      <div className="bg-surface p-4 rounded-2xl border border-outline/20 space-y-3 text-left">
+                        <div className="flex items-center justify-between border-b border-outline/15 pb-2">
+                          <h4 className="font-serif-display font-bold text-sm text-on-surface flex items-center gap-1.5">
+                            <Sparkles className="w-4 h-4 text-primary" />
+                            {expertDesign.design_name}
+                          </h4>
+                          <span className="text-xs font-mono font-bold text-primary bg-surface-container-low px-2.5 py-0.5 rounded border border-outline/20">
+                            Est. ${expertDesign.estimated_cost?.total_materials.toLocaleString()}
+                          </span>
+                        </div>
+
+                        <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                          <div className="p-3 bg-white rounded-xl border border-outline/15">
+                            <span className="font-bold block text-on-surface mb-1">Recommended Botanical Species</span>
+                            <ul className="text-[11px] text-on-surface-variant space-y-1">
+                              {expertDesign.plants.slice(0, 3).map((p, i) => (
+                                <li key={i} className="flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-tertiary" />
+                                  <strong className="text-on-surface">{p.common_name}</strong> ({p.quantity}x)
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+
+                          <div className="p-3 bg-white rounded-xl border border-outline/15">
+                            <span className="font-bold block text-on-surface mb-1">Hardscape & Material Elements</span>
+                            <ul className="text-[11px] text-on-surface-variant space-y-1">
+                              {expertDesign.hardscape.slice(0, 3).map((m, i) => (
+                                <li key={i} className="flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                                  <strong className="text-on-surface capitalize">{m.type}:</strong> {m.material}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB CONTENT 2: 2D Spatial CAD Blueprint */}
+                {activeViewportTab === 'blueprint2d' && expertDesign && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+                    {/* 2D Canvas Grid Box */}
+                    <div className="lg:col-span-8 p-5 rounded-2xl bg-[#0e0c08] border border-outline/30 space-y-3 shadow-2xl relative overflow-hidden">
+                      <div className="flex items-center justify-between text-xs text-outline-variant font-mono">
+                        <span className="flex items-center gap-1.5 text-inverse-primary">
+                          <Maximize2 className="w-3.5 h-3.5" />
+                          2D Grid Scale: {length}ft × {width}ft
+                        </span>
+                        <span>Click any element to inspect details</span>
+                      </div>
+
+                      {/* 2D Grid Visual Stage */}
+                      <div
+                        className="w-full aspect-[4/3] rounded-xl bg-[#1d261e] border-2 border-tertiary/60 relative overflow-hidden shadow-inner flex items-center justify-center"
+                        style={{
+                          backgroundImage: `
+                            radial-gradient(circle, rgba(255,255,255,0.06) 1px, transparent 1px),
+                            linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px),
+                            linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px)
+                          `,
+                          backgroundSize: '20px 20px, 40px 40px, 40px 40px'
+                        }}
+                      >
+                        <div className="absolute top-3 right-3 bg-black/70 backdrop-blur-md px-2.5 py-1 rounded-md text-[10px] font-mono text-inverse-primary border border-white/10 z-10 flex items-center gap-1">
+                          <Compass className="w-3 h-3 text-inverse-primary" />
+                          <span>NORTH UP • SCALE: 1 GRID = 5 FT</span>
+                        </div>
+
+                        {/* Render Hardscape Areas */}
+                        {expertDesign.hardscape.map((item) => {
+                          const leftPct = (item.position.x / length) * 100;
+                          const topPct = (item.position.y / width) * 100;
+                          const widthPct = (item.dimensions.length / length) * 100;
+                          const heightPct = (item.dimensions.width / width) * 100;
+
+                          let bgClass = 'bg-[#7a6d63]/70 border-outline';
+                          if (item.type === 'patio') bgClass = 'bg-[#8d8276]/80 border-[#d4c3b3]';
+                          if (item.type === 'path') bgClass = 'bg-[#c2aa8e]/70 border-[#e8d5bf]';
+                          if (item.type === 'mulch_bed') bgClass = 'bg-[#3b2b1d]/80 border-[#694f38]';
+
+                          return (
+                            <div
+                              key={item.id}
+                              onClick={() => {
+                                setSelectedHardscape(item);
+                                setSelectedPlant(null);
+                              }}
+                              className={`absolute rounded-lg border-2 transition-all cursor-pointer hover:ring-2 hover:ring-white flex flex-col justify-center items-center text-[10px] font-mono p-1 text-center shadow-md ${bgClass}`}
+                              style={{
+                                left: `${Math.min(85, Math.max(2, leftPct))}%`,
+                                top: `${Math.min(85, Math.max(2, topPct))}%`,
+                                width: `${Math.min(90, Math.max(10, widthPct))}%`,
+                                height: `${Math.min(90, Math.max(10, heightPct))}%`,
+                              }}
+                            >
+                              <span className="font-bold text-white truncate max-w-full">{item.type.toUpperCase()}</span>
+                              <span className="text-[9px] text-amber-200/90 truncate max-w-full">{item.material}</span>
+                            </div>
+                          );
+                        })}
+
+                        {/* Render Focal Point */}
+                        {expertDesign.focal_point && (
+                          <div
+                            onClick={() => {
+                              setSelectedHardscape({
+                                id: 'focal',
+                                type: expertDesign.focal_point.type,
+                                material: expertDesign.focal_point.description,
+                                dimensions: { length: expertDesign.focal_point.dimensions.width, width: expertDesign.focal_point.dimensions.depth },
+                                position: expertDesign.focal_point.position,
+                                cost_per_sq_ft: 45
+                              });
+                              setSelectedPlant(null);
+                            }}
+                            className="absolute w-12 h-12 rounded-full bg-primary border-2 border-inverse-primary shadow-lg flex items-center justify-center text-[10px] font-bold text-white cursor-pointer hover:scale-110 transition-transform z-20"
+                            style={{
+                              left: `${Math.min(90, Math.max(5, (expertDesign.focal_point.position.x / length) * 100))}%`,
+                              top: `${Math.min(90, Math.max(5, (expertDesign.focal_point.position.y / width) * 100))}%`,
+                            }}
+                          >
+                            🔥 FOCAL
+                          </div>
+                        )}
+
+                        {/* Render Plants */}
+                        {expertDesign.plants.map((plant, idx) => {
+                          const leftPct = (plant.position.x / length) * 100;
+                          const topPct = (plant.position.y / width) * 100;
+                          const circleSize = Math.max(24, Math.min(60, plant.mature_width_ft * 3.2));
+                          const isSelected = selectedPlant?.id === plant.id;
+
+                          let colorClass = 'bg-tertiary border-[#88b090] text-white';
+                          if (plant.water_needs === 'low') colorClass = 'bg-[#6b703e] border-[#b0b875] text-white';
+                          if (plant.bloom_color.toLowerCase().includes('red') || plant.bloom_color.toLowerCase().includes('crimson')) {
+                            colorClass = 'bg-primary border-inverse-primary text-white';
+                          }
+
+                          return (
+                            <div
+                              key={plant.id || idx}
+                              onClick={() => {
+                                setSelectedPlant(plant);
+                                setSelectedHardscape(null);
+                              }}
+                              className={`absolute rounded-full border-2 cursor-pointer transition-all flex items-center justify-center text-[9px] font-bold shadow-md hover:scale-115 hover:z-30 ${colorClass} ${
+                                isSelected ? 'ring-4 ring-amber-400 z-40 scale-125' : ''
+                              }`}
+                              style={{
+                                left: `${Math.min(92, Math.max(3, leftPct))}%`,
+                                top: `${Math.min(92, Math.max(3, topPct))}%`,
+                                width: `${circleSize}px`,
+                                height: `${circleSize}px`,
+                              }}
+                            >
+                              <span className="truncate px-0.5 text-center font-mono">
+                                P{idx + 1}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Legend Bar */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#17140c] border border-outline/20 text-[11px] font-mono text-outline-variant">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3 h-3 rounded-full bg-tertiary border border-[#88b090]"></span>
+                          <span>Perennials</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3 h-3 rounded-full bg-[#6b703e] border border-[#b0b875]"></span>
+                          <span>Drought-Tolerant</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3 h-3 rounded-full bg-primary border border-inverse-primary"></span>
+                          <span>Specimen Accent</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-3.5 h-2.5 rounded bg-[#8d8276] border border-[#d4c3b3]"></span>
+                          <span>Hardscape</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Inspector Panel */}
+                    <div className="lg:col-span-4 p-5 rounded-2xl bg-on-surface border border-outline/30 space-y-4 shadow-xl text-xs text-white">
+                      <h4 className="font-serif-display text-base font-bold text-surface flex items-center gap-2 border-b border-outline/20 pb-2">
+                        <Info className="w-4 h-4 text-inverse-primary" />
+                        <span>Botanical Inspector</span>
+                      </h4>
+
+                      {selectedPlant ? (
+                        <div className="space-y-3">
+                          <div className="p-3 rounded-xl bg-[#0e0c08] border border-primary/40">
+                            <h5 className="font-bold text-sm text-white">{selectedPlant.common_name}</h5>
+                            <p className="italic text-inverse-primary text-[11px]">{selectedPlant.scientific_name}</p>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div className="p-2 rounded-lg bg-[#0e0c08] border border-outline/20">
+                              <span className="text-outline-variant block text-[9px]">Quantity</span>
+                              <span className="font-bold text-white">{selectedPlant.quantity} units</span>
+                            </div>
+
+                            <div className="p-2 rounded-lg bg-[#0e0c08] border border-outline/20">
+                              <span className="text-outline-variant block text-[9px]">Mature Size</span>
+                              <span className="font-bold text-white">{selectedPlant.mature_height_ft}ft H × {selectedPlant.mature_width_ft}ft W</span>
+                            </div>
+
+                            <div className="p-2 rounded-lg bg-[#0e0c08] border border-outline/20">
+                              <span className="text-outline-variant block text-[9px]">Spacing</span>
+                              <span className="font-bold text-white">{selectedPlant.spacing_ft} ft</span>
+                            </div>
+
+                            <div className="p-2 rounded-lg bg-[#0e0c08] border border-outline/20">
+                              <span className="text-outline-variant block text-[9px]">Water Need</span>
+                              <span className="font-bold text-emerald-300 capitalize">{selectedPlant.water_needs}</span>
+                            </div>
+                          </div>
+
+                          <div className="p-3 rounded-xl bg-[#0e0c08] border border-outline/20 text-outline-variant">
+                            <span className="font-bold text-white block mb-1">Architectural Notes:</span>
+                            <p className="leading-relaxed text-[11px]">{selectedPlant.notes}</p>
+                          </div>
+                        </div>
+                      ) : selectedHardscape ? (
+                        <div className="space-y-3">
+                          <div className="p-3 rounded-xl bg-[#0e0c08] border border-outline/40">
+                            <h5 className="font-bold text-sm text-white capitalize">{selectedHardscape.type} Area</h5>
+                            <p className="text-inverse-primary text-[11px]">{selectedHardscape.material}</p>
+                          </div>
+
+                          <div className="p-3 rounded-xl bg-[#0e0c08] border border-outline/20 space-y-1">
+                            <span className="text-outline-variant block text-[10px]">Dimensions & Coverage</span>
+                            <span className="font-bold text-white block">{selectedHardscape.dimensions.length}ft × {selectedHardscape.dimensions.width}ft ({selectedHardscape.dimensions.length * selectedHardscape.dimensions.width} sq ft)</span>
+                            <span className="text-inverse-primary font-bold block pt-1">Est. Material Cost: ${(selectedHardscape.dimensions.length * selectedHardscape.dimensions.width * selectedHardscape.cost_per_sq_ft).toLocaleString()}</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-6 text-center text-outline space-y-2">
+                          <Compass className="w-7 h-7 mx-auto text-inverse-primary opacity-60" />
+                          <p className="text-xs">Click any plant or hardscape area on the 2D grid canvas to inspect properties.</p>
+                        </div>
+                      )}
+                    </div>
+
+                  </div>
+                )}
+
+                {/* TAB CONTENT 3: Complete Nursery Plant Table */}
+                {activeViewportTab === 'nurseryCatalog' && expertDesign && (
+                  <div className="p-5 rounded-2xl bg-white border border-outline/20 space-y-4">
+                    <div className="flex items-center justify-between border-b border-outline/15 pb-3">
+                      <div>
+                        <h4 className="font-serif-display text-base font-bold text-on-surface flex items-center gap-2">
+                          <TreePine className="w-4 h-4 text-primary" />
+                          Nursery Shopping List & Botanical Catalog
+                        </h4>
+                        <p className="text-xs text-on-surface-variant">
+                          Itemized breakdown of all {expertDesign.plants.length} species with spacing and prices.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs font-medium">
+                        <span className="text-on-surface-variant">Filter:</span>
+                        <button
+                          onClick={() => setPlantFilter('all')}
+                          className={`px-2.5 py-1 rounded-lg ${plantFilter === 'all' ? 'bg-primary text-white' : 'bg-surface-container-low text-secondary'}`}
+                        >
+                          All
+                        </button>
+                        <button
+                          onClick={() => setPlantFilter('low')}
+                          className={`px-2.5 py-1 rounded-lg ${plantFilter === 'low' ? 'bg-tertiary text-white' : 'bg-surface-container-low text-secondary'}`}
+                        >
+                          Low Water
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs text-on-surface">
+                        <thead className="bg-surface-container-low text-secondary uppercase font-mono text-[10px]">
+                          <tr>
+                            <th className="p-2.5">Species Name</th>
+                            <th className="p-2.5">Qty</th>
+                            <th className="p-2.5">Mature Size</th>
+                            <th className="p-2.5">Spacing</th>
+                            <th className="p-2.5">Water</th>
+                            <th className="p-2.5">Bloom</th>
+                            <th className="p-2.5">Unit Price</th>
+                            <th className="p-2.5 text-right">Subtotal</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-outline/15">
+                          {filteredPlants.map((plant) => (
+                            <tr key={plant.id} className="hover:bg-surface transition-colors">
+                              <td className="p-2.5">
+                                <span className="font-bold text-on-surface block">{plant.common_name}</span>
+                                <span className="italic text-on-surface-variant text-[10px]">{plant.scientific_name}</span>
+                              </td>
+                              <td className="p-2.5 font-mono font-bold text-primary">{plant.quantity}</td>
+                              <td className="p-2.5 font-mono">{plant.mature_height_ft}ft H × {plant.mature_width_ft}ft W</td>
+                              <td className="p-2.5 font-mono">{plant.spacing_ft} ft</td>
+                              <td className="p-2.5">
+                                <span className={`px-2 py-0.5 rounded text-[9px] uppercase font-bold ${
+                                  plant.water_needs === 'low' ? 'bg-tertiary text-white' : 'bg-surface-container-low text-secondary'
+                                }`}>
+                                  {plant.water_needs}
+                                </span>
+                              </td>
+                              <td className="p-2.5">{plant.bloom_color} ({plant.bloom_season})</td>
+                              <td className="p-2.5 font-mono text-primary">${plant.cost_per_unit}</td>
+                              <td className="p-2.5 font-mono text-right font-bold text-on-surface">
+                                ${(plant.quantity * plant.cost_per_unit).toLocaleString()}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB CONTENT 4: Contractor Cost Estimate & Export */}
+                {activeViewportTab === 'costExport' && expertDesign && (
+                  <div className="p-5 rounded-2xl bg-white border border-outline/20 space-y-5">
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-outline/15 pb-3">
+                      <div>
+                        <h4 className="font-serif-display text-base font-bold text-on-surface flex items-center gap-2">
+                          <DollarSign className="w-4 h-4 text-primary" />
+                          Contractor Cost Estimate
+                        </h4>
+                        <p className="text-xs text-on-surface-variant">
+                          Itemized project budget breakdown and downloadable contractor estimate document.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {saveMessage && (
+                          <span className="text-[11px] font-semibold text-tertiary flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {saveMessage}
+                          </span>
+                        )}
+                        <button
+                          onClick={handleSaveDesign}
+                          disabled={isSaving}
+                          className="px-5 py-2.5 rounded-xl bg-surface-container-low hover:bg-surface-container-highest border border-outline/20 text-on-surface text-xs font-bold transition-all shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                        >
+                          {isSaving ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Save className="w-4 h-4 text-primary" />
+                          )}
+                          <span>{user ? 'Save Design' : 'Sign In to Save'}</span>
+                        </button>
+                        <button
+                          onClick={handleDownloadPdfEstimate}
+                          className="px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-container text-white text-xs font-bold transition-all shadow-sm flex items-center gap-2 cursor-pointer"
+                        >
+                          <Download className="w-4 h-4 text-surface-container-low" />
+                          <span>Download PDF</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="p-4 rounded-xl bg-surface border border-outline/20 space-y-1">
+                        <span className="text-xs text-on-surface-variant block font-semibold">Botanical Nursery Plants</span>
+                        <span className="text-2xl font-bold font-serif-display text-on-surface">
+                          ${expertDesign.estimated_cost?.plants.toLocaleString()}
+                        </span>
+                        <span className="text-[11px] text-primary block font-mono">{expertDesign.plants.length} Botanical Species</span>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-surface border border-outline/20 space-y-1">
+                        <span className="text-xs text-on-surface-variant block font-semibold">Hardscape & Stone Materials</span>
+                        <span className="text-2xl font-bold font-serif-display text-on-surface">
+                          ${expertDesign.estimated_cost?.hardscape.toLocaleString()}
+                        </span>
+                        <span className="text-[11px] text-primary block font-mono">{expertDesign.hardscape.length} Hardscape Structures</span>
+                      </div>
+
+                      <div className="p-4 rounded-xl bg-surface-container-low border border-primary/30 space-y-1">
+                        <span className="text-xs text-secondary block font-semibold">Total DIY Material Estimate</span>
+                        <span className="text-2xl font-bold font-serif-display text-primary">
+                          ${expertDesign.estimated_cost?.total_materials.toLocaleString()}
+                        </span>
+                        <span className="text-[11px] text-tertiary block font-mono font-bold">Target Budget: ${budget.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              </div>
+            )}
+
+          </div>
+
+          {/* ==================== RIGHT CONTROL SIDEBAR ==================== */}
+          <div className="lg:col-span-5 xl:col-span-4 bg-white border border-outline/25 rounded-3xl p-6 shadow-sm text-left space-y-5">
+
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-outline/15">
+              <div>
+                <h3 className="text-lg font-bold font-serif-display text-on-surface">
+                  Landscape Redesign
+                </h3>
+                <p className="text-xs text-on-surface-variant mt-0.5 leading-snug">
+                  Configure custom spatial parameters, climate hardiness, and design vibes.
+                </p>
+              </div>
+
+              <button
+                onClick={handleResetSettings}
+                className="text-xs font-semibold text-on-surface-variant hover:text-primary transition-colors shrink-0 flex items-center gap-1 pt-0.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
+              </button>
+            </div>
+
+            <RefinePanel
+              yardUsers={yardUsers}
+              setYardUsers={setYardUsers}
+              maintenanceTolerance={maintenanceTolerance}
+              setMaintenanceTolerance={setMaintenanceTolerance}
+              budget={budget}
+              setBudget={setBudget}
+              style={style}
+              setStyle={setStyle}
+              spaceType={spaceType}
+              onSpaceTypeChange={handleSpaceTypeChange}
+              sizePreset={sizePreset}
+              onSizePresetChange={applySizePreset}
+              isGenerating={isGenerating}
+              onUpdate={handleGenerate}
+            />
+
+          </div>
+
+        </div>
+
+      </div>
+
+      {/* MODAL 1: Upload From Link */}
+      {showLinkModal && (
+        <div className="fixed inset-0 bg-on-surface/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-3xl border border-outline/30 p-6 max-w-md w-full space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-2 border-b border-outline/15">
+              <h3 className="text-base font-bold text-on-surface flex items-center gap-2">
+                <Link className="w-4 h-4 text-primary" />
+                Upload Image from URL Link
+              </h3>
+              <button
+                onClick={() => setShowLinkModal(false)}
+                className="text-outline hover:text-on-surface cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleLinkSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-on-surface">
+                  Image URL
+                </label>
+                <input
+                  type="url"
+                  required
+                  placeholder="https://images.unsplash.com/photo-..."
+                  value={linkInput}
+                  onChange={(e) => setLinkInput(e.target.value)}
+                  className="w-full p-3 rounded-xl border border-outline/30 text-xs text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLinkModal(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-on-surface-variant hover:bg-surface cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-container cursor-pointer"
+                >
+                  Import Canvas
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: Use a Past Image */}
+      {showPastModal && (
+        <div className="fixed inset-0 bg-on-surface/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-3xl border border-outline/30 p-6 max-w-2xl w-full space-y-5 shadow-2xl max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-outline/15">
+              <div>
+                <h3 className="text-lg font-bold text-on-surface flex items-center gap-2">
+                  <FolderClock className="w-5 h-5 text-primary" />
+                  Select a Sample Past Yard Canvas
+                </h3>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  Choose from recent uploads or curated yard starting points
+                </p>
+              </div>
+              <button
+                onClick={() => setShowPastModal(false)}
+                className="text-outline hover:text-on-surface cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              {SAMPLE_PAST_IMAGES.map((pastImg) => (
+                <div
+                  key={pastImg.id}
+                  onClick={() => {
+                    startUploadProcess(pastImg.url, pastImg.title);
+                    setShowPastModal(false);
+                  }}
+                  className="p-3 rounded-2xl border border-outline/20 hover:border-primary bg-surface hover:bg-surface-container-low transition-all cursor-pointer group space-y-2"
+                >
+                  <div className="h-36 rounded-xl overflow-hidden border border-outline/20 relative bg-on-surface">
+                    <img
+                      src={pastImg.url}
+                      alt={pastImg.title}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <span className="absolute bottom-2 left-2 bg-on-surface/80 text-white text-[10px] px-2 py-0.5 rounded backdrop-blur-xs font-mono">
+                      {pastImg.date}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-on-surface group-hover:text-primary transition-colors">
+                      {pastImg.title}
+                    </h4>
+                    <span className="text-[10px] text-secondary bg-white px-2 py-0.5 rounded border border-outline/20 font-medium">
+                      {pastImg.style}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-outline/15">
+              <button
+                onClick={() => setShowPastModal(false)}
+                className="px-4 py-2 rounded-xl bg-surface-container-low text-on-surface text-xs font-semibold hover:bg-surface-container cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+};

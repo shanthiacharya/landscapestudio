@@ -1,0 +1,6 @@
+{
+  "name": "LandscapeAI",
+  "description": "AI-powered landscape design platform for homeowners and professionals, featuring interactive design visualizers, shopping estimates, and copy generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
