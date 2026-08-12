@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Users, Sliders, DollarSign, ChevronDown, Sparkles, Loader2 } from 'lucide-react';
+import { Users, Sliders, DollarSign, ChevronDown, Sparkles, Loader2, MapPin, Sun, Gauge } from 'lucide-react';
 
 interface RefinePanelProps {
+  zip: string;
+  setZip: (val: string) => void;
+  sunExposure: string;
+  setSunExposure: (val: string) => void;
   yardUsers: string[];
   setYardUsers: (users: string[]) => void;
   maintenanceTolerance: 'low' | 'medium' | 'high';
@@ -17,8 +21,15 @@ interface RefinePanelProps {
   sizePreset: 'small' | 'medium' | 'large' | 'estate';
   onSizePresetChange: (preset: 'small' | 'medium' | 'large' | 'estate') => void;
   isGenerating: boolean;
+  hasImage: boolean;
   onUpdate: () => void;
 }
+
+const SUN_OPTIONS = [
+  { value: 'full_sun', label: 'Full sun' },
+  { value: 'partial_sun', label: 'Partial sun' },
+  { value: 'full_shade', label: 'Full shade' },
+];
 
 const YARD_USER_OPTIONS = ['Kids', 'Pets', 'Entertaining'];
 const BUDGET_BANDS = [
@@ -27,7 +38,20 @@ const BUDGET_BANDS = [
   { label: '$8k+', value: 10000 },
 ];
 
+const STYLE_OPTIONS = [
+  'Modern Zen Oasis',
+  'English Cottage Garden',
+  'Mediterranean Outdoor Villa',
+  'Native Pollinator Haven',
+  'Drought-Tolerant Desert Xeriscape',
+  'Minimalist Scandinavian Patio',
+];
+
 export const RefinePanel: React.FC<RefinePanelProps> = ({
+  zip,
+  setZip,
+  sunExposure,
+  setSunExposure,
   yardUsers,
   setYardUsers,
   maintenanceTolerance,
@@ -41,6 +65,7 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
   sizePreset,
   onSizePresetChange,
   isGenerating,
+  hasImage,
   onUpdate,
 }) => {
   const [showMore, setShowMore] = useState(false);
@@ -53,8 +78,46 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
     <div className="space-y-4 text-left">
       <h4 className="text-sm font-bold text-on-surface flex items-center gap-1.5">
         <Sliders className="w-4 h-4 text-primary" />
-        <span>Refine your brief</span>
+        <span>Your design brief</span>
       </h4>
+
+      <div className="space-y-1.5">
+        <label className="block text-xs font-semibold text-on-surface flex items-center gap-1">
+          <MapPin className="w-3.5 h-3.5 text-primary" />
+          <span>ZIP code</span>
+        </label>
+        <input
+          type="text"
+          inputMode="numeric"
+          maxLength={5}
+          value={zip}
+          onChange={(e) => setZip(e.target.value.replace(/\D/g, ''))}
+          placeholder="94110"
+          className="w-full px-3.5 py-2.5 rounded-xl border border-outline/30 bg-white text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="block text-xs font-semibold text-on-surface flex items-center gap-1">
+          <Sun className="w-3.5 h-3.5 text-primary" />
+          <span>Sun exposure</span>
+        </label>
+        <div className="grid grid-cols-3 gap-1.5">
+          {SUN_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              onClick={() => setSunExposure(opt.value)}
+              className={`py-2 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                sunExposure === opt.value
+                  ? 'bg-primary text-white border-primary'
+                  : 'bg-surface border-outline/30 text-on-surface-variant hover:border-primary/50'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="space-y-1.5">
         <label className="block text-xs font-semibold text-on-surface flex items-center gap-1">
@@ -79,7 +142,10 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
       </div>
 
       <div className="space-y-1.5">
-        <label className="block text-xs font-semibold text-on-surface">Maintenance tolerance</label>
+        <label className="block text-xs font-semibold text-on-surface flex items-center gap-1">
+          <Gauge className="w-3.5 h-3.5 text-primary" />
+          <span>Maintenance tolerance</span>
+        </label>
         <div className="grid grid-cols-3 gap-1.5">
           {(['low', 'medium', 'high'] as const).map((level) => (
             <button
@@ -123,7 +189,7 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
         onClick={() => setShowMore(!showMore)}
         className="w-full flex items-center justify-between text-xs font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer pt-1"
       >
-        <span>More options (style, yard size)</span>
+        <span>More options (style, space, yard size)</span>
         <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`} />
       </button>
 
@@ -136,12 +202,9 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
               onChange={(e) => setStyle(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-outline/30 bg-white text-xs font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
             >
-              <option value="Modern Zen Oasis">Modern Zen Oasis</option>
-              <option value="English Cottage Garden">English Cottage Garden</option>
-              <option value="Mediterranean Outdoor Villa">Mediterranean Outdoor Villa</option>
-              <option value="Native Pollinator Haven">Native Pollinator Haven</option>
-              <option value="Drought-Tolerant Desert Xeriscape">Desert Xeriscape</option>
-              <option value="Minimalist Scandinavian Patio">Minimalist Scandinavian</option>
+              {STYLE_OPTIONS.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
             </select>
           </div>
 
@@ -184,11 +247,11 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
 
       <button
         onClick={onUpdate}
-        disabled={isGenerating}
-        className="w-full py-3 rounded-xl bg-primary hover:bg-primary-container text-white text-sm font-bold transition-all flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+        disabled={isGenerating || !hasImage}
+        className="w-full py-3 rounded-xl bg-primary hover:bg-primary-container text-white text-sm font-bold transition-all flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
       >
         {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-        <span>Update design</span>
+        <span>{hasImage ? 'Update design' : 'Upload a photo to start'}</span>
       </button>
     </div>
   );

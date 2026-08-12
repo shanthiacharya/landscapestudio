@@ -62,6 +62,15 @@ const getFallbackRenderImage = (selectedStyle: string, promptText: string) => {
   return modernZenRender;
 };
 
+const STYLE_OPTIONS = [
+  'Modern Zen Oasis',
+  'English Cottage Garden',
+  'Mediterranean Outdoor Villa',
+  'Native Pollinator Haven',
+  'Drought-Tolerant Desert Xeriscape',
+  'Minimalist Scandinavian Patio',
+];
+
 interface SamplePastImage {
   id: string;
   title: string;
@@ -232,11 +241,14 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   };
 
   // Main Design Generation Action (Triggers both 3D Render Concept & 2D Blueprint Schema)
-  const handleGenerate = async () => {
+  // Accepts an optional style override so concept-thumbnail clicks can trigger
+  // a real regeneration for that style without waiting on setStyle to flush.
+  const handleGenerate = async (overrideStyle?: string) => {
     // selectedImage is guaranteed set by this point — IntakeForm / the link
     // and sample modals all set it before this can be called.
     const effectiveImageUrl = selectedImage || '';
     const effectiveImageFile = selectedImageFile;
+    const effectiveStyle = overrideStyle || style;
 
     setIsGenerating(true);
     setSelectedPlant(null);
@@ -245,8 +257,8 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
 
     try {
       const renderPrompt = describeText
-        ? `Transform this yard photo into a ${style} landscape design: ${describeText}. Preserve the original camera angle and perspective.`
-        : `Transform this yard photo into a photorealistic ${style} landscape design with ${hardscapeMaterial} hardscaping. Preserve the original camera angle and perspective.`;
+        ? `Transform this yard photo into a ${effectiveStyle} landscape design: ${describeText}. Preserve the original camera angle and perspective.`
+        : `Transform this yard photo into a photorealistic ${effectiveStyle} landscape design with ${hardscapeMaterial} hardscaping. Preserve the original camera angle and perspective.`;
 
       const renderBody: Record<string, string> = { prompt: renderPrompt };
       if (effectiveImageFile) {
@@ -261,7 +273,7 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            mood: style,
+            mood: effectiveStyle,
             length: Number(length),
             width: Number(width),
             sun_exposure: sunExposure,
@@ -498,11 +510,10 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
               </div>
             )}
 
-            {/* STATE 2: Start Your Project — minimal intake (photo + ZIP), everything else defaults */}
+            {/* STATE 2: Start Your Project — just the photo; everything else lives in the side panel */}
             {!isUploading && !selectedImage && (
               <IntakeForm
-                onSubmit={({ file, zip: submittedZip }) => {
-                  setZip(submittedZip);
+                onSubmit={(file) => {
                   const url = URL.createObjectURL(file);
                   startUploadProcess(url, file.name, file);
                 }}
@@ -672,38 +683,60 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
 
                     </div>
 
-                    {/* Defaults Banner — shows what was assumed, one-tap shortcuts to the most common adjustments */}
-                    <div className="bg-surface-container-low p-3 rounded-xl border border-outline/20 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="text-on-surface-variant">
-                        <span className="font-semibold text-on-surface">Using:</span>{' '}
-                        {zip ? `ZIP ${zip}` : 'no ZIP set'} &middot; {maintenanceTolerance} maintenance &middot; ${budget.toLocaleString()} budget
-                        {yardUsers.length > 0 && <> &middot; {yardUsers.join(', ')}</>}
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {!yardUsers.includes('Kids') && !yardUsers.includes('Pets') && (
-                          <button
-                            onClick={() => setYardUsers([...yardUsers, 'Kids', 'Pets'])}
-                            className="px-2.5 py-1 rounded-lg bg-white border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary hover:border-primary/40 transition-colors cursor-pointer"
-                          >
-                            + Pets/kids
-                          </button>
-                        )}
-                        {maintenanceTolerance !== 'low' && (
-                          <button
-                            onClick={() => setMaintenanceTolerance('low')}
-                            className="px-2.5 py-1 rounded-lg bg-white border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary hover:border-primary/40 transition-colors cursor-pointer"
-                          >
-                            Lower maintenance
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setBudget(budget === 2500 ? 5000 : 2500)}
-                          className="px-2.5 py-1 rounded-lg bg-white border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary hover:border-primary/40 transition-colors cursor-pointer"
-                        >
-                          Different budget
-                        </button>
+                    {/* Concept Options — the active render plus 2 fast style-preset thumbnails; tapping one triggers a real regeneration */}
+                    {expertDesign && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-primary" />
+                            <span>Concept Options</span>
+                          </span>
+                          <span className="text-[10px] text-secondary">Tap a style to generate that concept</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          {[
+                            { optionStyle: style, thumbnail: renderedImageUrl || getFallbackRenderImage(style, describeText) },
+                            ...STYLE_OPTIONS.filter((s) => s !== style).slice(0, 2).map((s) => ({
+                              optionStyle: s,
+                              thumbnail: getFallbackRenderImage(s, ''),
+                            })),
+                          ].map((opt) => {
+                            const isActive = opt.optionStyle === style;
+                            return (
+                              <button
+                                key={opt.optionStyle}
+                                onClick={() => {
+                                  if (!isActive && !isGenerating) {
+                                    setStyle(opt.optionStyle);
+                                    handleGenerate(opt.optionStyle);
+                                  }
+                                }}
+                                disabled={isGenerating}
+                                className={`relative rounded-xl overflow-hidden border-2 transition-all text-left group disabled:cursor-not-allowed ${
+                                  isActive ? 'border-primary ring-2 ring-primary/30' : 'border-outline/20 hover:border-primary/50'
+                                }`}
+                              >
+                                <div className="aspect-4/3 w-full overflow-hidden bg-on-surface">
+                                  <img
+                                    src={opt.thumbnail}
+                                    alt={opt.optionStyle}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                  />
+                                </div>
+                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-2">
+                                  <span className="text-[10px] font-bold text-white block truncate">{opt.optionStyle}</span>
+                                </div>
+                                {isActive && (
+                                  <span className="absolute top-1.5 right-1.5 bg-primary text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">
+                                    Active
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     {/* Interactive Prompt Refinement Bar */}
                     <div className="bg-surface p-3.5 rounded-2xl border border-outline/20 space-y-2.5 text-left">
@@ -769,7 +802,7 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                         />
                         <button
                           type="button"
-                          onClick={handleGenerate}
+                          onClick={() => handleGenerate()}
                           disabled={isGenerating}
                           className="px-4 py-2 rounded-xl bg-primary hover:bg-primary-container text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer shadow-2xs"
                         >
@@ -1191,10 +1224,10 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
             <div className="flex items-start justify-between gap-2 pb-3 border-b border-outline/15">
               <div>
                 <h3 className="text-lg font-bold font-serif-display text-on-surface">
-                  Landscape Redesign
+                  Design Brief
                 </h3>
                 <p className="text-xs text-on-surface-variant mt-0.5 leading-snug">
-                  Configure custom spatial parameters, climate hardiness, and design vibes.
+                  Set your site, budget, and style here — before or after your first render.
                 </p>
               </div>
 
@@ -1208,6 +1241,10 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
             </div>
 
             <RefinePanel
+              zip={zip}
+              setZip={setZip}
+              sunExposure={sunExposure}
+              setSunExposure={setSunExposure}
               yardUsers={yardUsers}
               setYardUsers={setYardUsers}
               maintenanceTolerance={maintenanceTolerance}
@@ -1221,7 +1258,8 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
               sizePreset={sizePreset}
               onSizePresetChange={applySizePreset}
               isGenerating={isGenerating}
-              onUpdate={handleGenerate}
+              hasImage={!!selectedImage}
+              onUpdate={() => handleGenerate()}
             />
 
           </div>

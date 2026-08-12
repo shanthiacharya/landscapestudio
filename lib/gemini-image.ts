@@ -31,10 +31,15 @@ export async function generateYardRender(params: {
       response_format: { type: 'image', aspect_ratio: '4:3', image_size: '1K' },
     });
 
-    const output = (result as { output_image?: { data: string; mime_type: string } }).output_image;
-    if (!output?.data) return null;
+    // The generated image comes back inside the "model_output" step's content
+    // array, not as a top-level field on the interaction.
+    const modelStep = result.steps?.find((s) => s.type === 'model_output');
+    const imageContent = modelStep?.type === 'model_output'
+      ? modelStep.content?.find((c) => c.type === 'image')
+      : undefined;
+    if (!imageContent || imageContent.type !== 'image' || !imageContent.data) return null;
 
-    return { data: output.data, mimeType: output.mime_type || 'image/jpeg' };
+    return { data: imageContent.data, mimeType: imageContent.mime_type || 'image/jpeg' };
   } catch (err) {
     console.error('[Note] Gemini image generation failed, using fallback.', err instanceof Error ? err.message : err);
     return null;

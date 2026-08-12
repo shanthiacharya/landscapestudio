@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { HowItWorksStep } from '@/lib/types';
-import { Camera, Compass, Sparkles, FileSpreadsheet, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { ClipboardList, Sparkles, TreePine, FileSpreadsheet, ArrowRight, CheckCircle2 } from 'lucide-react';
 
 interface HowItWorksSectionProps {
   steps: HowItWorksStep[];
@@ -13,39 +13,39 @@ export const HowItWorksSection: React.FC<HowItWorksSectionProps> = ({ steps, onT
   const [activeStep, setActiveStep] = useState<number>(1);
 
   const stepIcons = [
-    <Camera className="w-6 h-6" key="1" />,
-    <Compass className="w-6 h-6" key="2" />,
-    <Sparkles className="w-6 h-6" key="3" />,
+    <ClipboardList className="w-6 h-6" key="1" />,
+    <Sparkles className="w-6 h-6" key="2" />,
+    <TreePine className="w-6 h-6" key="3" />,
     <FileSpreadsheet className="w-6 h-6" key="4" />
   ];
 
   const stepVisuals = [
     {
       step: 1,
-      badge: "Step 1: Property Capture",
-      title: "Instant Yard Boundary Mapping",
-      detail: "Upload a photo from your smartphone camera or enter your property address to fetch high-resolution overhead satellite mapping.",
+      badge: "Step 1: Upload + Brief",
+      title: "Upload a Photo & Answer a Quick Brief",
+      detail: "Upload your yard photo, then walk through a short questionnaire — ZIP code, sun exposure, maintenance tolerance, who uses the space, budget, and style — all captured upfront, before anything is generated.",
       image: "https://images.unsplash.com/photo-1684867430916-ede9dc95eca5?auto=format&fit=crop&w=1000&q=80"
     },
     {
       step: 2,
-      badge: "Step 2: Preference Matching",
-      title: "Climate & Aesthetic Selection",
-      detail: "Select from popular landscape aesthetics (Zen, Cottage, Modern Xeriscape, Tropical) and specify your exact USDA hardiness zone and sunlight patterns.",
-      image: "https://images.unsplash.com/photo-1585320806297-9794b3e4eeae?auto=format&fit=crop&w=1000&q=80"
-    },
-    {
-      step: 3,
-      badge: "Step 3: Intelligent 3D Synthesis",
-      title: "Photorealistic 3D Spatial Rendering",
-      detail: "Our proprietary spatial design engine places climate-compatible trees, shrubs, pathways, lighting, and hardscaping in harmony with your yard's elevation.",
+      badge: "Step 2: Concepts",
+      title: "Photorealistic 3D Concept Render",
+      detail: "Your brief drives an initial concept: a photorealistic 3D render of your transformed yard, with room to refine the space type and size before moving on.",
       image: "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1000&q=80"
     },
     {
+      step: 3,
+      badge: "Step 3: Region-Matched Plants & Costs",
+      title: "Plant List Matched to Your Climate",
+      detail: "Get a 2D scaled blueprint and a nursery shopping list of species chosen for your exact USDA hardiness zone and sunlight, each itemized against your budget.",
+      image: "https://images.unsplash.com/photo-1585320806297-9794b3e4eeae?auto=format&fit=crop&w=1000&q=80"
+    },
+    {
       step: 4,
-      badge: "Step 4: Actionable Output",
-      title: "Nursery List & PDF Cost Estimate",
-      detail: "Get an exact list of plants with local nursery availability, care schedules, and itemized PDF estimates for DIY execution or contractor bidding.",
+      badge: "Step 4: Export / Quote",
+      title: "Contractor-Ready PDF Estimate",
+      detail: "Download an itemized PDF cost estimate — plants, hardscape, and materials — ready to hand to a contractor for a bid or use for your own DIY build.",
       image: "https://images.unsplash.com/photo-1688396538097-af54bb314ab6?auto=format&fit=crop&w=1000&q=80"
     }
   ];

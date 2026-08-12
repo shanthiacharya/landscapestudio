@@ -10,23 +10,23 @@ export const defaultMarketingCopy: MarketingCopyData = {
   how_it_works: [
     {
       step: 1,
-      title: "Upload Your Outdoor Space",
-      description: "Snap a quick photo of your yard or patio to give our design engine your exact canvas."
+      title: "Upload a Photo & Tell Us Your Brief",
+      description: "Snap your yard and answer a quick questionnaire—ZIP code, sun exposure, maintenance tolerance, who uses the space, budget, and style—before we design anything."
     },
     {
       step: 2,
-      title: "Select Your Lifestyle Vibe",
-      description: "Choose your dream look—from low-maintenance zen sanctuaries to vibrant cottage gardens."
+      title: "Review Your 3D Concept",
+      description: "See your yard transformed into a photorealistic concept render built from your brief, with room to refine the space type and size."
     },
     {
       step: 3,
-      title: "Visualize Instant 3D Designs",
-      description: "Watch your yard transform into a lush, head-turning outdoor living space in seconds."
+      title: "Get Region-Matched Plants & Costs",
+      description: "Browse a 2D blueprint and nursery shopping list of species matched to your exact climate and sunlight, each priced out for your budget."
     },
     {
       step: 4,
-      title: "Get Your Contractor-Ready Cost Plan",
-      description: "Walk away with a real plant shopping list and an itemized PDF estimate you can hand straight to a contractor for a fast, accurate bid."
+      title: "Export Your Contractor-Ready Quote",
+      description: "Download an itemized PDF estimate you can hand straight to a contractor, or save it for your own DIY build."
     }
   ],
   free_tier: {
