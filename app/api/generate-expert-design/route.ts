@@ -1,6 +1,14 @@
 import { Type } from '@google/genai';
 import { callGeminiWithRetry, GEMINI_MODEL } from '@/lib/gemini';
+import { resolveZipContext } from '@/lib/locationContext';
+import { budgetConstraintBlock, budgetGuidanceFor } from '@/lib/budgetGuidance';
+import { ExpertLandscapeDesign } from '@/lib/types';
 
+// Deliberately independent of /api/generate-design-skeleton: this call's
+// latency is dominated by its large output schema (20-35 plants), not by
+// its input, so it's fired in parallel with the skeleton call rather than
+// waiting on it — the client reconciles the two afterward (see
+// lib/reconcileDesign.ts) so coherence doesn't depend on request sequencing.
 export async function POST(req: Request) {
   try {
     const {
@@ -11,14 +19,35 @@ export async function POST(req: Request) {
       zip = '',
       maintenance_tolerance = 'medium',
       yard_users = [],
-      budget = 4500,
+      budget = null,
       user_notes = 'Low maintenance, family & pollinator friendly',
     } = await req.json().catch(() => ({}));
+    const budgetCap: number | null = typeof budget === 'number' && budget > 0 ? budget : null;
 
     const total_sq_ft = Number(length) * Number(width);
     const yardUsersText = Array.isArray(yard_users) && yard_users.length > 0
       ? yard_users.join(', ')
       : 'no special safety constraints noted';
+
+    const zipContext = await resolveZipContext(zip);
+    const locationText = zipContext.city && zipContext.state
+      ? `${zipContext.city}, ${zipContext.state} (ZIP ${zip})`
+      : zip
+        ? `ZIP ${zip}`
+        : 'not provided — assume a temperate climate';
+    const zoneText = zipContext.zone
+      ? `USDA Hardiness Zone ${zipContext.zone} (resolved from ZIP)`
+      : 'could not be resolved from ZIP — assume USDA zone 7a-7b';
+
+    // A stated budget is a hard ceiling; no budget means design best-case.
+    const guidance = budgetCap === null ? null : budgetGuidanceFor(budgetCap);
+    const budgetLine = budgetCap === null
+      ? 'Budget: no ceiling specified — design the best version of this yard.'
+      : `Budget: $${budgetCap.toLocaleString()} (HARD CAP — see constraint below)`;
+    const speciesRange = guidance ? `${guidance.minSpecies}-${guidance.maxSpecies}` : '20-35';
+    const costingNote = budgetCap === null
+      ? 'Note: you do not need to estimate costs — pricing is computed separately from a fixed rate table on the server.'
+      : budgetConstraintBlock(budgetCap);
 
     const prompt = `You are an expert landscape designer with 20+ years of experience.
 Your designs are:
@@ -32,19 +61,20 @@ Design a backyard landscape for the following specifications:
 Mood: ${mood}
 Yard Dimensions: ${length} ft x ${width} ft (rectangular, total ${total_sq_ft} sq ft)
 Sun Exposure: ${sun_exposure}
-Location: ZIP ${zip || 'not provided — assume a temperate USDA zone 7a-7b climate'}. Infer the USDA hardiness zone, typical regional rainfall/water-use context, and realistic plant availability from this ZIP code.
-Budget: $${budget}
+Location: ${locationText}. Hardiness Zone: ${zoneText}. Use this zone (not a guess from the ZIP digits) to select climate-appropriate, realistically available species, and factor in typical regional rainfall/water-use context for the area.
+${budgetLine}
 Maintenance Tolerance: ${maintenance_tolerance}
 Yard Users / Safety Constraints: ${yardUsersText}
 Additional Notes: ${user_notes}
 
 Generate a detailed landscape design JSON with:
 1. Zones (3-5 areas, e.g. seating, focal point, entry, planting border)
-2. Plants (20-35 species) with common_name, scientific_name, quantity, mature_height_ft, mature_width_ft, spacing_ft, water_needs (low/medium/high), sun_exposure (array), bloom_color, bloom_season, cost_per_unit, hardiness_zones (array), position {x, y}, notes. Ensure x is within 0 to ${length} and y is within 0 to ${width}.
-3. Hardscape (patio, path, deck, mulch_bed) with dimensions, position, material, cost_per_sq_ft.
+2. Plants (${speciesRange} species) with common_name, scientific_name, quantity, mature_height_ft, mature_width_ft, spacing_ft, water_needs (low/medium/high), sun_exposure (array), bloom_color, bloom_season, category (one of: tree, shrub, perennial, ornamental_grass, groundcover, vine, fern, succulent, annual, bulb), hardiness_zones (array), position {x, y}, notes. Ensure x is within 0 to ${length} and y is within 0 to ${width}.
+3. Hardscape (patio, path, deck, mulch_bed) with dimensions, position, material.
 4. Focal Point (type, description, dimensions, position).
-5. Estimated Cost (plants, hardscape, total_materials).
-6. Maintenance notes and seasonal tips.`;
+5. Maintenance notes and seasonal tips.
+
+${costingNote}`;
 
     const response = await callGeminiWithRetry({
       model: GEMINI_MODEL,
@@ -101,7 +131,7 @@ Generate a detailed landscape design JSON with:
                   sun_exposure: { type: Type.ARRAY, items: { type: Type.STRING } },
                   bloom_color: { type: Type.STRING },
                   bloom_season: { type: Type.STRING },
-                  cost_per_unit: { type: Type.NUMBER },
+                  category: { type: Type.STRING },
                   hardiness_zones: { type: Type.ARRAY, items: { type: Type.STRING } },
                   position: {
                     type: Type.OBJECT,
@@ -117,7 +147,7 @@ Generate a detailed landscape design JSON with:
                   'id', 'common_name', 'scientific_name', 'quantity',
                   'mature_height_ft', 'mature_width_ft', 'spacing_ft',
                   'water_needs', 'sun_exposure', 'bloom_color', 'bloom_season',
-                  'cost_per_unit', 'position',
+                  'category', 'position',
                 ],
               },
             },
@@ -145,9 +175,8 @@ Generate a detailed landscape design JSON with:
                     },
                     required: ['x', 'y'],
                   },
-                  cost_per_sq_ft: { type: Type.NUMBER },
                 },
-                required: ['id', 'type', 'material', 'dimensions', 'position', 'cost_per_sq_ft'],
+                required: ['id', 'type', 'material', 'dimensions', 'position'],
               },
             },
             focal_point: {
@@ -174,21 +203,12 @@ Generate a detailed landscape design JSON with:
               },
               required: ['type', 'description', 'dimensions', 'position'],
             },
-            estimated_cost: {
-              type: Type.OBJECT,
-              properties: {
-                plants: { type: Type.NUMBER },
-                hardscape: { type: Type.NUMBER },
-                total_materials: { type: Type.NUMBER },
-              },
-              required: ['plants', 'hardscape', 'total_materials'],
-            },
             maintenance_notes: { type: Type.STRING },
             seasonal_tips: { type: Type.STRING },
           },
           required: [
             'design_name', 'total_area_sq_ft', 'zones', 'plants',
-            'hardscape', 'focal_point', 'estimated_cost',
+            'hardscape', 'focal_point',
             'maintenance_notes', 'seasonal_tips',
           ],
         },
@@ -255,6 +275,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun', 'partial_shade'],
           bloom_color: 'Deep Crimson Foliage',
           bloom_season: 'spring',
+          category: 'tree',
           cost_per_unit: 145,
           hardiness_zones: ['5a', '5b', '6a', '6b', '7a', '7b', '8a', '8b'],
           position: { x: Math.round(length * 0.75), y: Math.round(width * 0.75) },
@@ -272,6 +293,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun'],
           bloom_color: 'Magenta / Purple',
           bloom_season: 'summer',
+          category: 'perennial',
           cost_per_unit: 16,
           hardiness_zones: ['3a', '4a', '5a', '6a', '7a', '8a', '9a'],
           position: { x: Math.round(length * 0.2), y: Math.round(width * 0.7) },
@@ -289,6 +311,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun', 'partial_shade'],
           bloom_color: 'Golden Wheat',
           bloom_season: 'fall',
+          category: 'ornamental_grass',
           cost_per_unit: 22,
           hardiness_zones: ['4a', '5a', '6a', '7a', '8a'],
           position: { x: Math.round(length * 0.35), y: Math.round(width * 0.72) },
@@ -306,6 +329,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun'],
           bloom_color: 'Deep Violet Blue',
           bloom_season: 'summer',
+          category: 'shrub',
           cost_per_unit: 14,
           hardiness_zones: ['5a', '6a', '7a', '8a', '9a'],
           position: { x: Math.round(length * 0.15), y: Math.round(width * 0.25) },
@@ -323,6 +347,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun'],
           bloom_color: 'Golden Yellow',
           bloom_season: 'summer',
+          category: 'perennial',
           cost_per_unit: 15,
           hardiness_zones: ['3a', '4a', '5a', '6a', '7a', '8a'],
           position: { x: Math.round(length * 0.45), y: Math.round(width * 0.75) },
@@ -340,6 +365,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun'],
           bloom_color: 'Copper Pink / Rust',
           bloom_season: 'fall',
+          category: 'perennial',
           cost_per_unit: 18,
           hardiness_zones: ['3a', '4a', '5a', '6a', '7a', '8a', '9a'],
           position: { x: Math.round(length * 0.55), y: Math.round(width * 0.7) },
@@ -357,6 +383,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['partial_shade', 'full_shade'],
           bloom_color: 'Evergreen Fronds',
           bloom_season: 'spring',
+          category: 'fern',
           cost_per_unit: 19,
           hardiness_zones: ['6a', '7a', '8a', '9a'],
           position: { x: Math.round(length * 0.8), y: Math.round(width * 0.8) },
@@ -374,6 +401,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun', 'partial_shade'],
           bloom_color: 'Lime Green to White',
           bloom_season: 'summer',
+          category: 'shrub',
           cost_per_unit: 45,
           hardiness_zones: ['3a', '4a', '5a', '6a', '7a', '8a'],
           position: { x: Math.round(length * 0.1), y: Math.round(width * 0.45) },
@@ -391,6 +419,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun', 'partial_shade'],
           bloom_color: 'Evergreen Green',
           bloom_season: 'spring',
+          category: 'shrub',
           cost_per_unit: 28,
           hardiness_zones: ['5a', '6a', '7a', '8a', '9a'],
           position: { x: Math.round(length * 0.05), y: Math.round(width * 0.2) },
@@ -408,6 +437,7 @@ Generate a detailed landscape design JSON with:
           sun_exposure: ['full_sun'],
           bloom_color: 'Soft Pink',
           bloom_season: 'spring',
+          category: 'groundcover',
           cost_per_unit: 7,
           hardiness_zones: ['4a', '5a', '6a', '7a', '8a', '9a'],
           position: { x: Math.round(length * 0.5), y: Math.round(width * 0.35) },
@@ -446,16 +476,11 @@ Generate a detailed landscape design JSON with:
         dimensions: { width: 4, depth: 4 },
         position: { x: Math.round(length * 0.7), y: Math.round(width * 0.25) },
       },
-      estimated_cost: {
-        plants: 1140,
-        hardscape: 2850,
-        total_materials: 3990,
-      },
       maintenance_notes: 'Apply 2-3 inches of organic cedar mulch every spring to retain moisture and suppress weeds. Prune hydrangeas in early spring. Cut back ornamental grasses to 4 inches above ground in late February.',
       seasonal_tips: 'Spring: Divide perennials every 3 years. Summer: Water deep twice weekly during heat spells. Fall: Leave coneflower seedheads for winter bird foraging. Winter: Protect boxwood roots with heavy mulch layer.',
     };
 
-    return Response.json({ source: 'fallback', design: fallbackDesign });
+    return Response.json({ source: 'fallback', design: fallbackDesign as ExpertLandscapeDesign });
   } catch (err) {
     console.error('Error generating expert landscape design:', err);
     return Response.json({ error: 'Failed to generate landscape design' }, { status: 500 });
