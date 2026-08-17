@@ -1,6 +1,7 @@
 import React from 'react';
 import { Document, Page, View, Text, StyleSheet } from '@react-pdf/renderer';
 import { ExpertLandscapeDesign } from '@/lib/types';
+import { getPlantList } from '@/lib/designSelectors';
 
 const styles = StyleSheet.create({
   page: {
@@ -127,6 +128,12 @@ const styles = StyleSheet.create({
   hardName: { width: '55%' },
   hardDims: { width: '20%' },
   hardCost: { width: '25%', textAlign: 'right' },
+  budgetNote: {
+    fontSize: 9,
+    color: '#55433b',
+    marginTop: 8,
+    lineHeight: 1.4,
+  },
   focalBox: {
     marginTop: 18,
     padding: 12,
@@ -155,7 +162,7 @@ const styles = StyleSheet.create({
 interface EstimateDocumentProps {
   design: ExpertLandscapeDesign;
   style: string;
-  budget: number;
+  budget: number | null;
   length: number;
   width: number;
 }
@@ -192,7 +199,7 @@ export const EstimateDocument: React.FC<EstimateDocumentProps> = ({
           </View>
           <View style={styles.metaBlock}>
             <Text style={styles.metaLabel}>Target Budget</Text>
-            <Text style={styles.metaValue}>${budget.toLocaleString()}</Text>
+            <Text style={styles.metaValue}>{budget === null ? 'No limit set' : `$${budget.toLocaleString()}`}</Text>
           </View>
           <View style={styles.metaBlock}>
             <Text style={styles.metaLabel}>Generated</Text>
@@ -214,6 +221,17 @@ export const EstimateDocument: React.FC<EstimateDocumentProps> = ({
           <Text style={styles.totalValue}>${(cost?.total_materials ?? 0).toLocaleString()}</Text>
         </View>
 
+        {design.budget_fit?.target_budget != null && (
+          <Text style={styles.budgetNote}>
+            {design.budget_fit.within_budget
+              ? `This plan fits within the stated $${design.budget_fit.target_budget.toLocaleString()} materials budget.`
+              : `This plan is $${(design.budget_fit.final_total - design.budget_fit.target_budget).toLocaleString()} over the stated $${design.budget_fit.target_budget.toLocaleString()} materials budget.`}
+            {design.budget_fit.adjustments.length > 0
+              ? ` Adjustments made: ${design.budget_fit.adjustments.join(' ')}`
+              : ''}
+          </Text>
+        )}
+
         <Text style={styles.sectionTitle}>2. Recommended Botanical Species & Quantities</Text>
         <View style={styles.tableHeader}>
           <Text style={[styles.tableHeaderCell, styles.colName]}>Species</Text>
@@ -222,7 +240,7 @@ export const EstimateDocument: React.FC<EstimateDocumentProps> = ({
           <Text style={[styles.tableHeaderCell, styles.colWater]}>Water</Text>
           <Text style={[styles.tableHeaderCell, styles.colCost]}>Subtotal</Text>
         </View>
-        {design.plants.map((p, i) => (
+        {getPlantList(design).map((p, i) => (
           <View key={i} style={styles.tableRow} wrap={false}>
             <View style={styles.colName}>
               <Text style={[styles.tableCell, styles.itemName]}>{p.common_name}</Text>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Link,
   FolderClock,
@@ -13,7 +13,6 @@ import {
   DollarSign,
   Wand2,
   X,
-  Sprout,
   Download,
   Info,
   ArrowRight,
@@ -22,11 +21,15 @@ import {
   ArrowLeft,
   FileText,
   Save,
-  CheckCircle2
+  CheckCircle2,
+  Share2,
+  Copy
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { pdf } from '@react-pdf/renderer';
-import { ExpertLandscapeDesign, PlantItem, HardscapeItem } from '@/lib/types';
+import { ExpertLandscapeDesign, PlantItem, HardscapeItem, DesignSkeleton } from '@/lib/types';
+import { reconcileWithSkeleton } from '@/lib/reconcileDesign';
+import { filterPlantsByWater, getPlantList } from '@/lib/designSelectors';
 import { EstimateDocument } from './pdf/EstimateDocument';
 import { useAuth } from './AuthProvider';
 import { IntakeForm } from './IntakeForm';
@@ -121,6 +124,10 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const { user } = useAuth();
   const [isSaving, setIsSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [savedDesignId, setSavedDesignId] = useState<string | null>(null);
+  const [isDesignPublic, setIsDesignPublic] = useState(false);
+  const [isTogglingShare, setIsTogglingShare] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [renderedImageUrl, setRenderedImageUrl] = useState<string | null>(null);
 
   // Main Canvas & Image Upload State
@@ -139,6 +146,12 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const [activeViewportTab, setActiveViewportTab] = useState<'render3d' | 'blueprint2d' | 'nurseryCatalog' | 'costExport'>('render3d');
   const [viewMode, setViewMode] = useState<'before' | 'after'>('after');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isEstimatingCost, setIsEstimatingCost] = useState(false);
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  // Monotonic guard so a slow/stale in-flight handleGenerate run (e.g. from a
+  // rapid style re-click) can never overwrite state committed by a newer run.
+  const generationRunIdRef = useRef(0);
 
   // Studio Control Sidebar States
   const [describeText, setDescribeText] = useState('');
@@ -149,7 +162,8 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const [width, setWidth] = useState(30);
   const [sunExposure, setSunExposure] = useState('full_sun');
   const [style, setStyle] = useState('Modern Zen Oasis');
-  const [budget, setBudget] = useState(2500);
+  // null = no ceiling set, generate best-case. A number is a hard cap.
+  const [budget, setBudget] = useState<number | null>(null);
   const [hardscapeMaterial, setHardscapeMaterial] = useState('Basalt Flagstone');
 
   // Intake / Refine State
@@ -234,15 +248,40 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
     setWidth(30);
     setSunExposure('full_sun');
     setStyle('Modern Zen Oasis');
-    setBudget(2500);
+    setBudget(null);
     setHardscapeMaterial('Basalt Flagstone');
     setMaintenanceTolerance('medium');
     setYardUsers([]);
   };
 
+  // Builds the render prompt from a real, resolved design skeleton (focal
+  // point, signature plants, hardscape material) instead of just the style
+  // dropdown — see the "design skeleton" step in handleGenerate below.
+  const buildEnrichedRenderPrompt = (skeleton: DesignSkeleton, effectiveStyle: string) => {
+    const plantNames = skeleton.signature_plants.slice(0, 4).map((p) => p.common_name).join(', ');
+    const basePrompt = `Transform this yard photo into a photorealistic ${effectiveStyle} landscape design.
+Keep the house structure, roofline, windows, doors, fence lines, and property boundaries exactly as they are in the reference photo — only replace plants, ground cover, and hardscape materials. Do not alter the architecture or camera framing. Preserve the original camera angle and perspective.
+Feature a ${skeleton.focal_point.type} as the focal point: ${skeleton.focal_point.description}. Incorporate these signature plants: ${plantNames}. Use ${skeleton.hardscape_material} for the hardscaping.
+Light the scene with warm golden-hour lighting, soft natural sun, and an inviting ambient tone.`;
+
+    return describeText
+      ? `${basePrompt}\n\nAdditionally, the homeowner specifically requested: ${describeText}.`
+      : basePrompt;
+  };
+
   // Main Design Generation Action (Triggers both 3D Render Concept & 2D Blueprint Schema)
   // Accepts an optional style override so concept-thumbnail clicks can trigger
   // a real regeneration for that style without waiting on setStyle to flush.
+  //
+  // Pipeline: fires the fast "design skeleton" call AND the (much slower)
+  // full detailed design call AT THE SAME TIME — the full design's latency
+  // is dominated by its large output (20-35 plants), not by its input, so
+  // making it wait on the skeleton would only add latency with no benefit.
+  // The render call depends only on the skeleton and starts as soon as that
+  // resolves. Coherence between the render and the eventual full design is
+  // guaranteed afterward by deterministic reconciliation
+  // (reconcileWithSkeleton), not by request sequencing. Then: cost estimate
+  // -> PDF. See /Users/shanthiacharya/.claude/plans/enrich-the-render-declarative-charm.md.
   const handleGenerate = async (overrideStyle?: string) => {
     // selectedImage is guaranteed set by this point — IntakeForm / the link
     // and sample modals all set it before this can be called.
@@ -250,61 +289,141 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
     const effectiveImageFile = selectedImageFile;
     const effectiveStyle = overrideStyle || style;
 
+    const runId = ++generationRunIdRef.current;
+    const isCurrentRun = () => runId === generationRunIdRef.current;
+
     setIsGenerating(true);
     setSelectedPlant(null);
     setSelectedHardscape(null);
     setRenderedImageUrl(null);
+    setPdfBlobUrl(null);
+    setIsEstimatingCost(false);
+    setIsGeneratingPdf(false);
 
     try {
-      const renderPrompt = describeText
-        ? `Transform this yard photo into a ${effectiveStyle} landscape design: ${describeText}. Preserve the original camera angle and perspective.`
-        : `Transform this yard photo into a photorealistic ${effectiveStyle} landscape design with ${hardscapeMaterial} hardscaping. Preserve the original camera angle and perspective.`;
+      const designRequestBody = {
+        mood: effectiveStyle,
+        length: Number(length),
+        width: Number(width),
+        sun_exposure: sunExposure,
+        zip,
+        maintenance_tolerance: maintenanceTolerance,
+        yard_users: yardUsers,
+        budget: budget === null ? null : Number(budget),
+        user_notes: describeText || `${spaceType} with ${hardscapeMaterial} hardscaping.`,
+      };
 
-      const renderBody: Record<string, string> = { prompt: renderPrompt };
-      if (effectiveImageFile) {
-        renderBody.imageBase64 = await fileToBase64(effectiveImageFile);
-        renderBody.mimeType = effectiveImageFile.type || 'image/jpeg';
-      } else {
-        renderBody.imageUrl = effectiveImageUrl;
-      }
+      const skeletonPromise: Promise<{ skeleton?: DesignSkeleton }> = fetch('/api/generate-design-skeleton', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(designRequestBody),
+      }).then((r) => r.json());
 
-      const [designRes, renderRes] = await Promise.all([
-        fetch('/api/generate-expert-design', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mood: effectiveStyle,
-            length: Number(length),
-            width: Number(width),
-            sun_exposure: sunExposure,
-            zip,
-            maintenance_tolerance: maintenanceTolerance,
-            yard_users: yardUsers,
-            budget: Number(budget),
-            user_notes: describeText || `${spaceType} with ${hardscapeMaterial} hardscaping.`,
-          }),
-        }),
-        fetch('/api/generate-render', {
+      const fullDesignPromise: Promise<{ design?: ExpertLandscapeDesign }> = fetch('/api/generate-expert-design', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(designRequestBody),
+      }).then((r) => r.json());
+
+      const imageBase64Promise: Promise<string | null> = effectiveImageFile
+        ? fileToBase64(effectiveImageFile)
+        : Promise.resolve(null);
+
+      // Waits only on the skeleton (+ the image encode), not the full design.
+      const renderPromise = (async () => {
+        const [skeletonData, imageBase64] = await Promise.all([skeletonPromise, imageBase64Promise]);
+        const skeleton = skeletonData.skeleton;
+        const renderBody: Record<string, string> = {
+          prompt: skeleton
+            ? buildEnrichedRenderPrompt(skeleton, effectiveStyle)
+            : describeText
+              ? `Transform this yard photo into a ${effectiveStyle} landscape design: ${describeText}. Preserve the original camera angle and perspective.`
+              : `Transform this yard photo into a photorealistic ${effectiveStyle} landscape design with ${hardscapeMaterial} hardscaping. Preserve the original camera angle and perspective.`,
+        };
+        if (effectiveImageFile) {
+          renderBody.imageBase64 = imageBase64 as string;
+          renderBody.mimeType = effectiveImageFile.type || 'image/jpeg';
+        } else {
+          renderBody.imageUrl = effectiveImageUrl;
+        }
+        const res = await fetch('/api/generate-render', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(renderBody),
-        }),
+        });
+        return res.json();
+      })();
+
+      const [skeletonResult, fullDesignResult, renderResult] = await Promise.allSettled([
+        skeletonPromise,
+        fullDesignPromise,
+        renderPromise,
       ]);
 
-      const data = await designRes.json();
-      if (data.design) {
-        setExpertDesign(data.design);
+      if (!isCurrentRun()) return;
+
+      if (renderResult.status === 'fulfilled' && renderResult.value?.success && renderResult.value.imageUrl) {
+        setRenderedImageUrl(renderResult.value.imageUrl);
+      } else if (renderResult.status === 'rejected') {
+        console.error('Failed to generate render:', renderResult.reason);
       }
 
-      const renderData = await renderRes.json();
-      if (renderData.success && renderData.imageUrl) {
-        setRenderedImageUrl(renderData.imageUrl);
+      let resolvedDesign: ExpertLandscapeDesign | null = null;
+      if (fullDesignResult.status === 'fulfilled' && fullDesignResult.value.design) {
+        resolvedDesign = fullDesignResult.value.design;
+        if (skeletonResult.status === 'fulfilled' && skeletonResult.value.skeleton) {
+          resolvedDesign = reconcileWithSkeleton(resolvedDesign, skeletonResult.value.skeleton);
+        }
+        setExpertDesign(resolvedDesign);
+      } else if (fullDesignResult.status === 'rejected') {
+        console.error('Failed to generate expert design:', fullDesignResult.reason);
+      }
+
+      if (!resolvedDesign) return;
+
+      // Step 2: cost estimate (deterministic, off the full design).
+      setIsEstimatingCost(true);
+      try {
+        const costRes = await fetch('/api/estimate-cost', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ design: resolvedDesign, budget }),
+        });
+        const costData = await costRes.json();
+        if (!isCurrentRun()) return;
+        if (costData.design) {
+          resolvedDesign = costData.design;
+          setExpertDesign(resolvedDesign);
+        }
+      } catch (costErr) {
+        console.error('Failed to estimate cost:', costErr);
+      } finally {
+        if (isCurrentRun()) setIsEstimatingCost(false);
+      }
+
+      if (!resolvedDesign || !resolvedDesign.estimated_cost) return;
+
+      // Step 3: PDF, generated automatically now that pricing is in — the
+      // manual "Download PDF" button reuses this cached blob when fresh.
+      setIsGeneratingPdf(true);
+      try {
+        const blob = await pdf(
+          <EstimateDocument design={resolvedDesign} style={effectiveStyle} budget={budget} length={length} width={width} />
+        ).toBlob();
+        if (!isCurrentRun()) return;
+        setPdfBlobUrl(URL.createObjectURL(blob));
+      } catch (pdfErr) {
+        console.error('Failed to generate PDF estimate:', pdfErr);
+      } finally {
+        if (isCurrentRun()) setIsGeneratingPdf(false);
       }
     } catch (err) {
       console.error("Failed to generate design layout:", err);
     } finally {
-      setIsGenerating(false);
-      setViewMode('after');
+      if (isCurrentRun()) {
+        setIsGenerating(false);
+        setViewMode('after');
+      }
     }
   };
 
@@ -321,20 +440,58 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const handleDownloadPdfEstimate = async () => {
     if (!expertDesign) return;
 
-    const blob = await pdf(
-      <EstimateDocument
-        design={expertDesign}
-        style={style}
-        budget={budget}
-        length={length}
-        width={width}
-      />
-    ).toBlob();
-    const url = URL.createObjectURL(blob);
+    // Reuse the blob generated automatically at the end of the pipeline
+    // (handleGenerate) when it's still fresh for the current design;
+    // only regenerate if it's missing or was never produced (e.g. the
+    // cost-estimate step failed for this run).
+    let url = pdfBlobUrl;
+    let isFreshlyGenerated = false;
+    if (!url) {
+      const blob = await pdf(
+        <EstimateDocument
+          design={expertDesign}
+          style={style}
+          budget={budget}
+          length={length}
+          width={width}
+        />
+      ).toBlob();
+      url = URL.createObjectURL(blob);
+      isFreshlyGenerated = true;
+    }
     const a = document.createElement('a');
     a.href = url;
     a.download = `${expertDesign.design_name.toLowerCase().replace(/\s+/g, '_')}_estimate.pdf`;
     a.click();
+    if (isFreshlyGenerated) URL.revokeObjectURL(url);
+  };
+
+  // Saves the AI render itself. Only ever called when renderedImageUrl exists;
+  // the stock fallback is a remote URL where `download` is ignored cross-origin
+  // and the browser would navigate away instead of saving.
+  //
+  // Goes via a blob URL rather than pointing the anchor at the `data:` URL
+  // directly — a multi-megabyte data URL on a detached anchor silently fails to
+  // download in Chrome. This mirrors the PDF path above, which is known to work.
+  const handleDownloadRender = async () => {
+    if (!renderedImageUrl) return;
+
+    const mimeMatch = renderedImageUrl.match(/^data:image\/([a-z0-9.+-]+);/i);
+    const subtype = (mimeMatch?.[1] || 'jpeg').toLowerCase();
+    const extension = subtype === 'jpeg' ? 'jpg' : subtype;
+    const slug = (expertDesign?.design_name || 'landscape_design')
+      .toLowerCase()
+      .replace(/\s+/g, '_');
+
+    // fetch() on a data: URL resolves locally — no network request.
+    const blob = await (await fetch(renderedImageUrl)).blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}_render.${extension}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
@@ -363,6 +520,9 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || 'Failed to save design.');
       }
+      const body = await res.json();
+      setSavedDesignId(body.design?.id ?? null);
+      setIsDesignPublic(Boolean(body.design?.is_public));
       setSaveMessage('Design saved!');
     } catch (err) {
       setSaveMessage(err instanceof Error ? err.message : 'Failed to save design.');
@@ -372,10 +532,38 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
     }
   };
 
-  const filteredPlants = expertDesign?.plants.filter(p => {
-    if (plantFilter === 'all') return true;
-    return p.water_needs === plantFilter;
-  }) || [];
+  const handleToggleShare = async () => {
+    if (!savedDesignId) return;
+    setIsTogglingShare(true);
+    try {
+      const res = await fetch(`/api/designs/${savedDesignId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_public: !isDesignPublic }),
+      });
+      if (!res.ok) throw new Error('Failed to update sharing.');
+      const body = await res.json();
+      setIsDesignPublic(Boolean(body.design?.is_public));
+    } catch (err) {
+      console.error('Failed to toggle share:', err);
+    } finally {
+      setIsTogglingShare(false);
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    if (!savedDesignId) return;
+    const url = `${window.location.origin}/design/${savedDesignId}`;
+    await navigator.clipboard.writeText(url);
+    setLinkCopied(true);
+    setTimeout(() => setLinkCopied(false), 2000);
+  };
+
+  // Canonical list — shared with the 2D blueprint and the PDF so all three
+  // surfaces can never drift apart. The water filter below is a view-only
+  // narrowing on top of it.
+  const allPlants = expertDesign ? getPlantList(expertDesign) : [];
+  const filteredPlants = filterPlantsByWater(allPlants, plantFilter);
 
   return (
     <div className="min-h-screen bg-surface text-on-surface font-sans-body pb-20">
@@ -564,7 +752,7 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                       }`}
                     >
                       <TreePine className="w-3.5 h-3.5" />
-                      <span>Plants ({expertDesign?.plants.length || 0})</span>
+                      <span>Plants ({allPlants.length})</span>
                     </button>
 
                     <button
@@ -582,30 +770,44 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                 {/* TAB CONTENT 1: 3D Render & Before/After Comparison */}
                 {activeViewportTab === 'render3d' && (
                   <div className="space-y-4">
-                    <div className="relative rounded-2xl overflow-hidden border border-outline/20 bg-on-surface min-h-[380px] max-h-[480px] flex items-center justify-center group">
+                    {/* Fixed aspect ratio (matches the 4:3 render output) so the box never
+                        resizes when switching Original/Rendered — both images are cropped
+                        via object-cover into the exact same frame and cross-fade between
+                        each other instead of hard-cutting. */}
+                    <div className="relative rounded-2xl overflow-hidden border border-outline/20 bg-on-surface aspect-4/3 w-full group">
 
                       {/* Before Mode */}
-                      {viewMode === 'before' ? (
-                        <>
-                          <img
-                            src={selectedImage}
-                            alt="Original Before Yard"
-                            className="w-full h-full object-cover"
-                          />
-                          <div className="absolute top-3 left-3 bg-on-surface/80 text-white text-[11px] font-semibold px-3 py-1 rounded-full backdrop-blur-xs flex items-center gap-1.5">
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Original Before Photo</span>
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <img
-                            src={renderedImageUrl || getFallbackRenderImage(style, describeText)}
-                            alt="3D Redesign Render"
-                            className="w-full h-full object-cover filter contrast-[1.08] brightness-[1.02] transition-all duration-500"
-                          />
+                      <div
+                        className={`absolute inset-0 transition-opacity duration-500 ease-in-out ${
+                          viewMode === 'before' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                        }`}
+                      >
+                        <img
+                          src={selectedImage}
+                          alt="Original Before Yard"
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute top-3 left-3 bg-on-surface/80 text-white text-[11px] font-semibold px-3 py-1 rounded-full backdrop-blur-xs flex items-center gap-1.5">
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Original Before Photo</span>
+                        </div>
+                      </div>
 
-                          <div className="absolute inset-0 bg-gradient-to-t from-on-surface/80 via-transparent to-transparent flex flex-col justify-between p-4 pointer-events-none">
+                      {/* After Mode */}
+                      <div
+                        className={`absolute inset-0 transition-opacity duration-500 ease-in-out ${
+                          viewMode === 'after' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                        }`}
+                      >
+                        <img
+                          src={renderedImageUrl || getFallbackRenderImage(style, describeText)}
+                          alt="3D Redesign Render"
+                          className="w-full h-full object-cover filter contrast-[1.08] brightness-[1.02]"
+                        />
+
+                        {/* pb-16 keeps the cost bar clear of the Before/After
+                            toggle and Save-image button pinned at bottom-4. */}
+                        <div className="absolute inset-0 bg-gradient-to-t from-on-surface/80 via-transparent to-transparent flex flex-col justify-between p-4 pb-16 pointer-events-none">
                             <div className="flex items-center justify-between">
                               <div className="bg-primary text-white text-[11px] font-semibold px-3 py-1 rounded-full backdrop-blur-xs flex items-center gap-1.5 shadow-md">
                                 <Sparkles className="w-3.5 h-3.5 text-surface-container-low" />
@@ -616,41 +818,18 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                               </div>
                             </div>
 
-                            {/* Pin Annotations on Rendered Photo */}
-                            <div className="relative h-full w-full pointer-events-auto">
-                              <div
-                                onClick={() => {
-                                  if (expertDesign?.plants?.[0]) setSelectedPlant(expertDesign.plants[0]);
-                                }}
-                                className="absolute top-[22%] left-[18%] bg-white/95 text-on-surface px-2.5 py-1.5 rounded-xl text-[10px] font-bold shadow-lg border border-outline/20 flex items-center gap-1.5 cursor-pointer hover:scale-105 transition-transform"
-                              >
-                                <Sprout className="w-3.5 h-3.5 text-tertiary" />
-                                <span>{expertDesign?.plants?.[0]?.common_name || 'Japanese Bloodgood Maple'}</span>
-                              </div>
+                            {/* No callout pins here on purpose: the render comes back
+                                from the image model as an opaque bitmap with no object
+                                coordinates, so any pin position would be decorative and
+                                would imply a precision this view doesn't have. Real
+                                spatial data lives in the 2D CAD Blueprint, which plots
+                                each plant's actual position.x/y. */}
 
-                              <div
-                                onClick={() => {
-                                  if (expertDesign?.hardscape?.[0]) setSelectedHardscape(expertDesign.hardscape[0]);
-                                }}
-                                className="absolute bottom-[30%] right-[22%] bg-white/95 text-on-surface px-2.5 py-1.5 rounded-xl text-[10px] font-bold shadow-lg border border-outline/20 flex items-center gap-1.5 cursor-pointer hover:scale-105 transition-transform"
-                              >
-                                <TreePine className="w-3.5 h-3.5 text-primary" />
-                                <span>{hardscapeMaterial} Patio</span>
-                              </div>
-
-                              <div className="absolute top-[28%] right-[15%] bg-white/95 text-on-surface px-2.5 py-1.5 rounded-xl text-[10px] font-bold shadow-lg border border-outline/20 flex items-center gap-1.5">
-                                <Sparkles className="w-3.5 h-3.5 text-primary" />
-                                <span className="capitalize">{expertDesign?.focal_point?.type ? expertDesign.focal_point.type.replace('_', ' ') : 'Basalt Stone Fire Bowl'}</span>
-                              </div>
-                            </div>
-
-                            <div className="text-white text-xs flex items-center justify-between bg-on-surface/80 p-3 rounded-xl border border-white/10 backdrop-blur-xs">
+                            <div className="text-white text-xs flex items-center bg-on-surface/80 p-3 rounded-xl border border-white/10 backdrop-blur-xs">
                               <span>Est. Material Total: <strong className="text-emerald-400">${expertDesign?.estimated_cost?.total_materials.toLocaleString() || '1,850'}</strong></span>
-                              <span>Area: <strong>{length * width} sq ft</strong></span>
                             </div>
                           </div>
-                        </>
-                      )}
+                      </div>
 
                       {/* Before / After Toggle Buttons */}
                       <div className="absolute bottom-4 left-4 z-20 flex items-center bg-white p-1 rounded-xl border border-outline/20 shadow-md">
@@ -672,12 +851,36 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                         </button>
                       </div>
 
+                      {/* Save the render. Hidden until a real one exists — the
+                          stock fallback is a remote image that can't be downloaded. */}
+                      {renderedImageUrl && viewMode === 'after' && (
+                        <button
+                          onClick={handleDownloadRender}
+                          title="Download this render"
+                          aria-label="Download this render"
+                          className="absolute bottom-4 right-4 z-20 flex items-center gap-1.5 bg-white px-3 py-2 rounded-xl border border-outline/20 shadow-md text-xs font-bold text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Save image</span>
+                        </button>
+                      )}
+
                       {/* Loading overlay */}
                       {isGenerating && (
                         <div className="absolute inset-0 bg-on-surface/85 backdrop-blur-xs flex flex-col items-center justify-center text-white space-y-3 z-30">
                           <Loader2 className="w-8 h-8 animate-spin text-inverse-primary" />
-                          <p className="text-sm font-semibold">Synthesizing Spatial 3D Transformation...</p>
-                          <p className="text-xs text-outline-variant">Applying climate species & hardscape layers</p>
+                          <p className="text-sm font-semibold">
+                            {isGeneratingPdf
+                              ? 'Preparing Contractor Estimate PDF...'
+                              : isEstimatingCost
+                                ? 'Pricing Plants & Materials...'
+                                : 'Synthesizing Spatial 3D Transformation...'}
+                          </p>
+                          <p className="text-xs text-outline-variant">
+                            {isGeneratingPdf || isEstimatingCost
+                              ? 'Finalizing your itemized cost estimate'
+                              : 'Applying climate species & hardscape layers'}
+                          </p>
                         </div>
                       )}
 
@@ -944,7 +1147,7 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                         )}
 
                         {/* Render Plants */}
-                        {expertDesign.plants.map((plant, idx) => {
+                        {getPlantList(expertDesign).map((plant, idx) => {
                           const leftPct = (plant.position.x / length) * 100;
                           const topPct = (plant.position.y / width) * 100;
                           const circleSize = Math.max(24, Math.min(60, plant.mature_width_ft * 3.2));
@@ -1077,7 +1280,7 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                           Nursery Shopping List & Botanical Catalog
                         </h4>
                         <p className="text-xs text-on-surface-variant">
-                          Itemized breakdown of all {expertDesign.plants.length} species with spacing and prices.
+                          Itemized breakdown of all {allPlants.length} species with spacing and prices.
                         </p>
                       </div>
 
@@ -1185,13 +1388,59 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                       </div>
                     </div>
 
+                    {savedDesignId && (
+                      <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl bg-surface border border-outline/20">
+                        <button
+                          onClick={handleToggleShare}
+                          disabled={isTogglingShare}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                            isDesignPublic
+                              ? 'bg-primary text-white'
+                              : 'bg-white border border-outline/30 text-on-surface-variant hover:border-primary/50'
+                          }`}
+                        >
+                          {isTogglingShare ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Share2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isDesignPublic ? 'Shareable' : 'Make shareable'}</span>
+                        </button>
+
+                        {isDesignPublic && (
+                          <button
+                            onClick={handleCopyShareLink}
+                            className="px-3 py-1.5 rounded-lg bg-white border border-outline/30 text-xs font-semibold text-on-surface-variant hover:text-primary hover:border-primary/50 transition-colors flex items-center gap-1.5 cursor-pointer"
+                          >
+                            {linkCopied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-tertiary" />
+                                <span>Link copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy link</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+
+                        <span className="text-[11px] text-on-surface-variant">
+                          {isDesignPublic
+                            ? 'Anyone with the link can view this design.'
+                            : 'Only you can see this design.'}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div className="p-4 rounded-xl bg-surface border border-outline/20 space-y-1">
                         <span className="text-xs text-on-surface-variant block font-semibold">Botanical Nursery Plants</span>
                         <span className="text-2xl font-bold font-serif-display text-on-surface">
                           ${expertDesign.estimated_cost?.plants.toLocaleString()}
                         </span>
-                        <span className="text-[11px] text-primary block font-mono">{expertDesign.plants.length} Botanical Species</span>
+                        <span className="text-[11px] text-primary block font-mono">{allPlants.length} Botanical Species</span>
                       </div>
 
                       <div className="p-4 rounded-xl bg-surface border border-outline/20 space-y-1">
@@ -1207,9 +1456,40 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
                         <span className="text-2xl font-bold font-serif-display text-primary">
                           ${expertDesign.estimated_cost?.total_materials.toLocaleString()}
                         </span>
-                        <span className="text-[11px] text-tertiary block font-mono font-bold">Target Budget: ${budget.toLocaleString()}</span>
+                        {budget === null ? (
+                          <span className="text-[11px] text-on-surface-variant block font-mono font-bold">No budget limit set</span>
+                        ) : expertDesign.budget_fit?.within_budget === false ? (
+                          <span className="text-[11px] text-red-600 block font-mono font-bold">
+                            ${(expertDesign.budget_fit.final_total - budget).toLocaleString()} over your ${budget.toLocaleString()} budget
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-emerald-700 block font-mono font-bold">
+                            Within your ${budget.toLocaleString()} budget
+                          </span>
+                        )}
                       </div>
                     </div>
+
+                    {/* What we changed to hit the budget — trimming is only
+                        trustworthy if it's visible. */}
+                    {expertDesign.budget_fit && expertDesign.budget_fit.adjustments.length > 0 && (
+                      <div className="p-4 rounded-xl bg-surface border border-outline/20 space-y-2">
+                        <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-primary" />
+                          <span>Adjusted to fit your budget</span>
+                        </span>
+                        <ul className="space-y-1">
+                          {expertDesign.budget_fit.adjustments.map((adjustment, i) => (
+                            <li key={i} className="text-[11px] text-on-surface-variant leading-relaxed">
+                              • {adjustment}
+                            </li>
+                          ))}
+                        </ul>
+                        <span className="text-[10px] text-outline block font-mono">
+                          Originally estimated at ${expertDesign.budget_fit.original_total.toLocaleString()}.
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 

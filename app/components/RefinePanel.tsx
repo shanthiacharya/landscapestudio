@@ -12,8 +12,8 @@ interface RefinePanelProps {
   setYardUsers: (users: string[]) => void;
   maintenanceTolerance: 'low' | 'medium' | 'high';
   setMaintenanceTolerance: (val: 'low' | 'medium' | 'high') => void;
-  budget: number;
-  setBudget: (val: number) => void;
+  budget: number | null;
+  setBudget: (val: number | null) => void;
   style: string;
   setStyle: (val: string) => void;
   spaceType: string;
@@ -32,10 +32,14 @@ const SUN_OPTIONS = [
 ];
 
 const YARD_USER_OPTIONS = ['Kids', 'Pets', 'Entertaining'];
-const BUDGET_BANDS = [
+// `null` means the homeowner hasn't set a ceiling — the design is then
+// generated best-case. Any numeric value is treated as a hard cap that the
+// finished design must not exceed (see lib/budgetFit.ts).
+const BUDGET_BANDS: Array<{ label: string; value: number | null }> = [
   { label: '$1-3k', value: 2000 },
   { label: '$3-8k', value: 5000 },
   { label: '$8k+', value: 10000 },
+  { label: 'No limit', value: null },
 ];
 
 const STYLE_OPTIONS = [
@@ -168,7 +172,7 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
           <DollarSign className="w-3.5 h-3.5 text-primary" />
           <span>Budget</span>
         </label>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-4 gap-1.5">
           {BUDGET_BANDS.map((band) => (
             <button
               key={band.label}
