@@ -1,88 +1,80 @@
 # LandscapeAI Testing Guide
 
-**Note**: This file originally described a 10-prompt validation process against a separate `All_Prompts_Reference.md` file that does not exist in this repo, and referenced features (auth, Supabase, Stripe, PDF export) that aren't built yet. Rewritten 2026-08-09 to reflect what's actually in the codebase after the Next.js port.
+**Rewritten 2026-08-17.** The manual 1-10 scoring rubric that used to live at the bottom of this file has been replaced by automated evals — its criteria ("cost matches budget", "no overlaps", "climate-appropriate") are now assertions in `evals/run.ts`. The stale `/api/generate-copy` section is gone; that route was removed.
 
 ---
 
-## What actually exists to test today
+## The three layers
 
-Three API routes, all in `app/api/`, backed by `lib/gemini.ts` (`@google/genai`, model `gemini-3.6-flash`, with a hardcoded fallback response if Gemini errors or is unavailable):
-
-| Route | Method | Purpose |
-|---|---|---|
-| `/api/marketing-copy` | GET | Returns static default marketing copy (no AI call) |
-| `/api/generate-copy` | POST `{ style, audience }` | AI-regenerated marketing copy, used by the dev "Smart Copy Generator" tab in the JSON payload modal |
-| `/api/generate-expert-design` | POST `{ mood, length, width, sun_exposure, climate_zone, budget, user_notes }` | Full landscape design: zones, 20-35 plants, hardscape, focal point, cost estimate |
+| Layer | Command | Cost | What it catches |
+|---|---|---|---|
+| Deterministic tests | `npm test` | free, ~200ms | Pricing math, budget-fit guarantees, no fabricated plants, cross-surface consistency |
+| Live output evals | `npm run eval` | real API calls, ~2 min | Whether Gemini's actual output respects budget, bounds, and schema |
+| Manual UI pass | see below | your time | Layout, interaction, anything visual |
 
 ---
 
-## PART 1: Manual API Testing
+## Layer 1: `npm test` (Vitest)
 
-### Test `/api/generate-expert-design`
+Deterministic suites in `lib/__tests__/`, run against **captured real Gemini responses** in `lib/__tests__/fixtures/` — so they exercise the shapes the model actually emits (underscore material names, loose category strings) rather than tidy hand-written objects that would pass regardless.
+
+- **`pricing.test.ts`** — category interpolation and clamping, keyword-ordering traps (`decomposed granite` must beat bare `granite`), separator normalization, and the invariant that `total_materials` always equals the sum of its own line items.
+- **`budgetFit.test.ts`** — the important one. Property-style across every (fixture × budget) pair: a stated budget is honored or honestly reported as missed; the result is deterministic and idempotent; quantities never drop below 1; plant **positions are never modified** (the 2D blueprint depends on them); the focal point is never removed; no plant is ever invented.
+- **`reconcileDesign.test.ts`** — regression lock on the fabricated-plants bug (see below).
+- **`designSelectors.test.ts`** — the Plants tab, 2D blueprint, and PDF all read `getPlantList()`, so "every surface shows the same species" is one assertion instead of a manual three-way comparison.
+
+### Capturing new fixtures
 
 ```bash
-curl -X POST http://localhost:3000/api/generate-expert-design \
+curl -s -X POST http://localhost:3000/api/generate-expert-design \
   -H "Content-Type: application/json" \
-  -d '{"mood":"Modern Zen Oasis","length":40,"width":30,"sun_exposure":"full_sun","climate_zone":"7b","budget":2500}'
+  -d '{"mood":"Modern Zen Oasis","length":40,"width":30,"sun_exposure":"full_sun","zip":"98101","budget":2000}' \
+  -o lib/__tests__/fixtures/design-budget-2000.json
 ```
 
-**Check**:
-- `source` is `"gemini"` (not `"fallback"`) if the API key is healthy
-- 20-35 plants, each with valid `position.x` within `[0, length]` and `position.y` within `[0, width]`
-- `estimated_cost.total_materials` roughly tracks the requested budget
-- Response time: currently **~20-25 seconds** for a full design (large structured JSON output) — this is a real latency to design around (loading state, timeout handling), not a bug
-
-### Test `/api/generate-copy`
-
-```bash
-curl -X POST http://localhost:3000/api/generate-copy \
-  -H "Content-Type: application/json" \
-  -d '{"style":"Modern Eco-Friendly","audience":"Homeowners"}'
-```
-
-**Check**: valid JSON matching `MarketingCopyData` shape in `lib/types.ts` — hero, how_it_works (4 steps), free/premium tiers, 3 testimonials, pricing section, 3 FAQ items, footer.
-
-### Error handling to verify
-
-- Missing/invalid `GOOGLE_GEMINI_API_KEY` → both AI routes should fall back gracefully (`source: "fallback"`), not 500
-- Malformed request body → routes use `.catch(() => ({}))` and defaults, should not crash
+Every `.json` in the fixtures directory is picked up automatically. Include a no-budget capture and at least one per budget tier.
 
 ---
 
-## PART 2: UI / Integration Testing
+## Layer 2: `npm run eval` (live model output)
+
+Needs a dev server running (`npm run dev`). Hits the real Gemini-backed routes across a scenario matrix of budget tiers × styles × ZIPs.
+
+Because model output is non-deterministic, **every check is a pass-rate, not a binary assertion** — one design coming back with 19 species instead of 16 is noise; that check failing 40% of the time is a regression. Exits non-zero if any rate falls below `EVAL_THRESHOLD` (default 0.9).
+
+Checks: valid JSON · used Gemini (not the fallback) · species count fits the budget tier · all positions within yard bounds · no duplicate species · **every plant has a scientific name** · valid categories · **raw output within budget** · **final design within budget**.
+
+### The two budget numbers, and why they're separate
+
+- `raw-output-within-budget` — did the **prompt alone** keep Gemini within budget?
+- `final-design-within-budget` — did the **deterministic fitter** (`lib/budgetFit.ts`) guarantee it?
+
+If `final` is 100% but `raw` is low, the prompt isn't pulling its weight and every design is being silently trimmed. Watch the gap, not just the second number.
+
+Results are written to `evals/results/<timestamp>.json` (gitignored).
+
+---
+
+## Layer 3: Manual UI pass
 
 ### Home page (`/`)
-- [ ] All sections render: Hero, How It Works, Pricing, Testimonials, FAQ, Footer
-- [ ] "Start Designing Free" / hero CTA navigates to `/builder`
-- [ ] All images load (verify via browser console: `[...document.images].filter(i => i.complete && i.naturalWidth === 0)` should be empty — several Unsplash image IDs in the original AI-Studio export were hallucinated/broken; fixed 2026-08-09, but re-check after any further edits to Hero/HowItWorks/Studio images)
-- [ ] JSON payload modal opens, shows current copy, "Smart Copy Generator" tab calls `/api/generate-copy` and updates the page live
+- [ ] All sections render; hero CTA navigates to `/builder`
+- [ ] No broken images: `[...document.images].filter(i => i.complete && i.naturalWidth === 0)` is empty
 
-### Studio page (`/builder`)
-- [ ] Auto-generates a design on mount (calls `/api/generate-expert-design` with defaults)
-- [ ] Upload from device / link / sample image all work (simulated 1.5s "processing" steps, not real analysis)
-- [ ] All 4 viewport tabs render with data: 3D Render (before/after toggle, pin annotations), 2D CAD Blueprint (click plant/hardscape to inspect), Plants catalog (filterable table), Cost Estimate
-- [ ] "Re-render Transformation" re-calls the API with updated form values
-- [ ] "Download PDF" — **known issue**: downloads a `.txt` file, not a real PDF (see BUILD.md Phase 3)
-
----
-
-## PART 3: Not yet testable (not built)
-
-These were in the original launch checklist but have no corresponding code yet — don't spend QA time on them until they exist:
-
-- Google OAuth / authentication
-- Supabase-backed saved designs or photo storage
-- Real PDF generation
-- Payment processing (Stripe) — "Upgrade to Premium" is currently a stub `alert()`
-- CSV shopping list download
+### Studio (`/builder`)
+- [ ] Upload from device / link / sample yard all start a generation
+- [ ] Loading overlay steps through synthesis → pricing → PDF
+- [ ] Before/After toggle cross-fades without the frame resizing
+- [ ] All four tabs render: 3D Render, 2D CAD Blueprint, Plants, Cost Estimate
+- [ ] **Plants tab, 2D blueprint, and downloaded PDF list identical species** — no blank scientific names, no pins stacked in the map's corner
+- [ ] Cost Estimate shows within/over budget honestly, and lists adjustments when trimming happened
+- [ ] Selecting "No limit" produces a richer design than a $1-3k selection
+- [ ] Clicking a style thumbnail mid-generation doesn't let stale results overwrite newer ones
 
 ---
 
-## Scoring System (for AI output quality, if manually reviewing generated designs)
+## Known behavioral notes
 
-- **10** = Spatially sensible, climate-appropriate, no overlaps, cost matches budget
-- **7-9** = Good, minor issues (e.g. slightly over budget, one awkward placement)
-- **4-6** = Usable but needs manual cleanup
-- **1-3** = Broken (invalid JSON, wildly wrong climate zone plants, overlapping positions)
-
-Run a handful of these manually against `/api/generate-expert-design` with varied `mood`/`climate_zone`/`budget` combinations before trusting the output for a real launch.
+- **The render is a concept, not a bill of materials.** The 3D image is generated from the fast design skeleton, in parallel with the full design, and budget-fitting happens after both. If the fitter trims, the image can show a slightly lusher yard than the itemized plan. Rendering after fitting would re-serialize the pipeline and roughly double latency.
+- **Budget is a hard cap only when set.** No selection means best-case with no ceiling.
+- **Two bugs these tests now lock down**, both found by the tests themselves: `reconcileWithSkeleton` used to fabricate plant rows with blank scientific names and `{0,0}` positions; and `priceForHardscape` charged `decomposed_granite` at $16/sq ft instead of $6 because the multi-word rule expected a space.

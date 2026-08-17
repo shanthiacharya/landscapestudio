@@ -29,7 +29,7 @@ landscapeai/
 │   └── api/
 │       ├── marketing-copy/route.ts          GET    → default marketing copy JSON
 │       ├── generate-expert-design/route.ts  POST   → full landscape design (plants, hardscape, cost)
-│       ├── generate-render/route.ts         POST   → real AI-transformed yard photo (Gemini image gen)
+│       ├── -render/route.ts         POST   → real AI-transformed yard photo (Gemini image gen)
 │       ├── designs/route.ts                 GET/POST → list / save the signed-in user's designs
 │       └── designs/[id]/route.ts            DELETE → remove a saved design
 ├── lib/
