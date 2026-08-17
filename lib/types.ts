@@ -77,6 +77,7 @@ export interface PlantItem {
   sun_exposure: string[];
   bloom_color: string;
   bloom_season: 'spring' | 'summer' | 'fall' | 'winter';
+  category: 'tree' | 'shrub' | 'perennial' | 'ornamental_grass' | 'groundcover' | 'vine' | 'fern' | 'succulent' | 'annual' | 'bulb' | 'other';
   cost_per_unit: number;
   hardiness_zones: string[];
   position: { x: number; y: number };
@@ -99,6 +100,30 @@ export interface FocalPointItem {
   position: { x: number; y: number };
 }
 
+export interface DesignSkeleton {
+  design_name: string;
+  focal_point: {
+    type: string;
+    description: string;
+  };
+  signature_plants: Array<{
+    common_name: string;
+    category: string;
+  }>;
+  hardscape_material: string;
+}
+
+// Record of how a design was reconciled against a stated budget ceiling.
+// Optional because designs saved before budget-fitting existed won't have it,
+// and because a design generated with no ceiling never needed fitting.
+export interface BudgetFit {
+  target_budget: number | null;
+  within_budget: boolean;
+  original_total: number;
+  final_total: number;
+  adjustments: string[];
+}
+
 export interface ExpertLandscapeDesign {
   design_name: string;
   total_area_sq_ft: number;
@@ -113,6 +138,7 @@ export interface ExpertLandscapeDesign {
   };
   maintenance_notes: string;
   seasonal_tips: string;
+  budget_fit?: BudgetFit;
 }
 
 export interface LandscapeConcept {
