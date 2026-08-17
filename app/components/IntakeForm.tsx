@@ -23,7 +23,7 @@ export const IntakeForm: React.FC<IntakeFormProps> = ({ onSubmit, onUseLink, onU
     <div className="w-full max-w-md mx-auto space-y-6 my-auto py-6">
       <div className="text-center space-y-2">
         <h3 className="text-2xl sm:text-3xl font-bold font-serif-display text-on-surface tracking-tight">
-          Start your design brief
+          Add your yard photo
         </h3>
         <p className="text-sm text-on-surface-variant font-sans-body">
           Upload a photo of your yard to get started.
@@ -55,12 +55,12 @@ export const IntakeForm: React.FC<IntakeFormProps> = ({ onSubmit, onUseLink, onU
         className="w-full py-3.5 rounded-xl bg-primary hover:bg-primary-container text-white text-sm font-bold transition-all shadow-md flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
       >
         <Sparkles className="w-4 h-4" />
-        <span>Start Designing</span>
+        <span>Use this photo</span>
       </button>
 
       <p className="flex items-center justify-center gap-1.5 text-xs text-on-surface-variant text-center">
         <Info className="w-3.5 h-3.5 text-primary shrink-0" />
-        <span>ZIP, sun, budget, and style live in the panel on the right — set them before or after your first render.</span>
+        <span>Next: set ZIP, sun, budget, and style in the panel on the right, then press Create design.</span>
       </p>
 
       <div className="flex items-center justify-center gap-4 text-xs text-on-surface-variant pt-1 border-t border-outline/15">

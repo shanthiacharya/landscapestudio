@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   Link,
   FolderClock,
@@ -427,15 +427,11 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
     }
   };
 
-  // Auto-generate the first time a photo is set (via IntakeForm, the link
-  // modal, or the sample-image modal) — not on mount, since there's no
-  // photo yet until the user submits the intake form.
-  useEffect(() => {
-    if (selectedImage && !expertDesign && !isGenerating) {
-      handleGenerate();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedImage]);
+  // Generation is never automatic. Setting a photo only loads the canvas —
+  // the design brief in the side panel is the other half of the input, and
+  // the single "Create design" button there is what spends the API calls.
+  // Auto-generating on photo-set used to fire before the brief was filled,
+  // so every first result came back against the hardcoded defaults.
 
   const handleDownloadPdfEstimate = async () => {
     if (!expertDesign) return;
@@ -1539,6 +1535,7 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
               onSizePresetChange={applySizePreset}
               isGenerating={isGenerating}
               hasImage={!!selectedImage}
+              hasDesign={!!expertDesign}
               onUpdate={() => handleGenerate()}
             />
 

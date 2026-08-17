@@ -22,6 +22,8 @@ interface RefinePanelProps {
   onSizePresetChange: (preset: 'small' | 'medium' | 'large' | 'estate') => void;
   isGenerating: boolean;
   hasImage: boolean;
+  /** A design already exists, so the button reads "Update" rather than "Create". */
+  hasDesign: boolean;
   onUpdate: () => void;
 }
 
@@ -70,6 +72,7 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
   onSizePresetChange,
   isGenerating,
   hasImage,
+  hasDesign,
   onUpdate,
 }) => {
   const [showMore, setShowMore] = useState(false);
@@ -84,6 +87,27 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
         <Sliders className="w-4 h-4 text-primary" />
         <span>Your design brief</span>
       </h4>
+
+      {/* Style is the headline decision and it has a default, so it stays
+          visible rather than hidden under "More options" — otherwise every
+          first design comes back Modern Zen Oasis and reads as a
+          recommendation the model made about this specific yard. */}
+      <div className="space-y-1.5">
+        <label htmlFor="design-style" className="block text-xs font-semibold text-on-surface flex items-center gap-1">
+          <Sparkles className="w-3.5 h-3.5 text-primary" />
+          <span>Design style</span>
+        </label>
+        <select
+          id="design-style"
+          value={style}
+          onChange={(e) => setStyle(e.target.value)}
+          className="w-full px-3 py-2 rounded-xl border border-outline/30 bg-white text-xs font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
+        >
+          {STYLE_OPTIONS.map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+      </div>
 
       <div className="space-y-1.5">
         <label className="block text-xs font-semibold text-on-surface flex items-center gap-1">
@@ -193,25 +217,12 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
         onClick={() => setShowMore(!showMore)}
         className="w-full flex items-center justify-between text-xs font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer pt-1"
       >
-        <span>More options (style, space, yard size)</span>
+        <span>More options (space, yard size)</span>
         <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`} />
       </button>
 
       {showMore && (
         <div className="space-y-3 pt-1">
-          <div className="space-y-1.5">
-            <label className="block text-xs font-semibold text-on-surface">Design style</label>
-            <select
-              value={style}
-              onChange={(e) => setStyle(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl border border-outline/30 bg-white text-xs font-medium text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
-            >
-              {STYLE_OPTIONS.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
-
           <div className="space-y-1.5">
             <label className="block text-xs font-semibold text-on-surface">Space type</label>
             <select
@@ -255,8 +266,22 @@ export const RefinePanel: React.FC<RefinePanelProps> = ({
         className="w-full py-3 rounded-xl bg-primary hover:bg-primary-container text-white text-sm font-bold transition-all flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
       >
         {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-        <span>{hasImage ? 'Update design' : 'Upload a photo to start'}</span>
+        <span>
+          {isGenerating
+            ? 'Designing your yard…'
+            : !hasImage
+              ? 'Add a photo to create your design'
+              : hasDesign
+                ? 'Update design'
+                : 'Create design'}
+        </span>
       </button>
+
+      {!hasDesign && hasImage && !isGenerating && (
+        <p className="text-[11px] text-on-surface-variant text-center -mt-1">
+          Nothing is generated until you press this.
+        </p>
+      )}
     </div>
   );
 };
