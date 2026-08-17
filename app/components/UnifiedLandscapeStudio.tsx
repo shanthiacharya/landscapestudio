@@ -65,15 +65,6 @@ const getFallbackRenderImage = (selectedStyle: string, promptText: string) => {
   return modernZenRender;
 };
 
-const STYLE_OPTIONS = [
-  'Modern Zen Oasis',
-  'English Cottage Garden',
-  'Mediterranean Outdoor Villa',
-  'Native Pollinator Haven',
-  'Drought-Tolerant Desert Xeriscape',
-  'Minimalist Scandinavian Patio',
-];
-
 interface SamplePastImage {
   id: string;
   title: string;
@@ -134,8 +125,6 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [selectedImageTitle, setSelectedImageTitle] = useState<string>('');
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadStep, setUploadStep] = useState<number>(0);
 
   // Modals
   const [showLinkModal, setShowLinkModal] = useState(false);
@@ -178,26 +167,21 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const [plantFilter, setPlantFilter] = useState<'all' | 'low' | 'medium'>('all');
 
   // Step Progress Handler for Uploads
-  const startUploadProcess = (imageUrl: string, title: string, file: File | null = null) => {
-    setIsUploading(true);
-    setUploadStep(1);
+  // Loads a photo into the canvas. Nothing is uploaded anywhere and no
+  // analysis happens here — it's a local object URL — so this is immediate
+  // rather than staged behind a progress animation. Generation is a separate,
+  // explicit step in the design brief.
+  const loadPhoto = (imageUrl: string, title: string, file: File | null = null) => {
     setSelectedImageFile(file);
-
-    setTimeout(() => setUploadStep(2), 500);
-    setTimeout(() => setUploadStep(3), 1000);
-    setTimeout(() => {
-      setUploadStep(4);
-      setSelectedImage(imageUrl);
-      setSelectedImageTitle(title);
-      setIsUploading(false);
-    }, 1500);
+    setSelectedImage(imageUrl);
+    setSelectedImageTitle(title);
   };
 
   // Link Upload Handler
   const handleLinkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (linkInput.trim()) {
-      startUploadProcess(linkInput.trim(), 'Linked Image');
+      loadPhoto(linkInput.trim(), 'Linked Image');
       setShowLinkModal(false);
       setLinkInput('');
     }
@@ -238,8 +222,28 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
     }
   };
 
-  // Reset Settings
-  const handleResetSettings = () => {
+  // The single way out of a design. There is no "swap the photo" path —
+  // working on a different yard means starting fresh — so this clears the
+  // photo, the generated artifacts, and the whole brief together. Previously
+  // three separate controls each reset a different subset of this.
+  const handleNewDesign = () => {
+    if (expertDesign && !window.confirm('Start a new design? This clears your current design, render, and brief.')) {
+      return;
+    }
+
+    setSelectedImage(null);
+    setSelectedImageFile(null);
+    setSelectedImageTitle('');
+    setExpertDesign(null);
+    setRenderedImageUrl(null);
+    setPdfBlobUrl(null);
+    setSelectedPlant(null);
+    setSelectedHardscape(null);
+    setSavedDesignId(null);
+    setSaveMessage(null);
+    setIsDesignPublic(false);
+
+    setZip('');
     setDescribeText('');
     setSpaceType('Backyard Patio');
     setDimensionMode('preset');
@@ -282,12 +286,12 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
   // guaranteed afterward by deterministic reconciliation
   // (reconcileWithSkeleton), not by request sequencing. Then: cost estimate
   // -> PDF. See /Users/shanthiacharya/.claude/plans/enrich-the-render-declarative-charm.md.
-  const handleGenerate = async (overrideStyle?: string) => {
+  const handleGenerate = async () => {
     // selectedImage is guaranteed set by this point — IntakeForm / the link
     // and sample modals all set it before this can be called.
     const effectiveImageUrl = selectedImage || '';
     const effectiveImageFile = selectedImageFile;
-    const effectiveStyle = overrideStyle || style;
+    const effectiveStyle = style;
 
     const runId = ++generationRunIdRef.current;
     const isCurrentRun = () => runId === generationRunIdRef.current;
@@ -590,17 +594,11 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
           <div className="flex items-center gap-3">
             {selectedImage && (
               <button
-                onClick={() => {
-                  setSelectedImage(null);
-                  setSelectedImageFile(null);
-                  setExpertDesign(null);
-                  setRenderedImageUrl(null);
-                  setZip('');
-                }}
+                onClick={handleNewDesign}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-inverse-primary" />
-                <span>New Project Canvas</span>
+                <span>New design</span>
               </button>
             )}
           </div>
@@ -621,19 +619,10 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
               Outdoor Landscape Redesign Studio
             </h1>
             <p className="text-sm text-on-surface-variant mt-1 max-w-2xl">
-              Upload your yard photo or select a sample canvas to instantly render photorealistic 3D visual transformations, 2D scaled spatial blueprints, and contractor cost estimates.
+              Add your yard photo, set your brief, and generate photorealistic 3D renders, 2D scaled blueprints, and contractor cost estimates.
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleResetSettings}
-              className="text-xs font-semibold text-secondary hover:text-primary bg-surface-container-low px-3.5 py-2 rounded-xl border border-outline/20 transition-colors flex items-center gap-1.5 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Settings</span>
-            </button>
-          </div>
         </div>
 
         {/* Main Grid: Viewport (Left 7-8 cols) & Control Sidebar (Right 4-5 cols) */}
@@ -642,72 +631,20 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
           {/* ==================== LEFT CANVAS VIEWPORT ==================== */}
           <div className="lg:col-span-7 xl:col-span-8 bg-white border border-outline/25 rounded-3xl p-6 sm:p-8 shadow-sm min-h-[620px] flex flex-col justify-between relative overflow-hidden">
 
-            {/* STATE 1: Upload Step Progress Animation */}
-            {isUploading && (
-              <div className="w-full max-w-md mx-auto space-y-6 text-center py-16 my-auto">
-                <div className="w-16 h-16 rounded-2xl bg-surface-container-low text-primary flex items-center justify-center mx-auto shadow-inner animate-pulse">
-                  <Loader2 className="w-8 h-8 animate-spin" />
-                </div>
-
-                <div className="space-y-1">
-                  <h3 className="text-2xl font-bold font-serif-display text-on-surface">
-                    Processing Yard Canvas
-                  </h3>
-                  <p className="text-xs text-on-surface-variant">
-                    Calibrating spatial 3D mesh and microclimate parameters...
-                  </p>
-                </div>
-
-                <div className="space-y-3 bg-surface p-4 rounded-2xl border border-outline/20 text-left">
-                  <div className={`flex items-center justify-between text-xs font-medium ${uploadStep >= 1 ? 'text-primary font-semibold' : 'text-outline'}`}>
-                    <span className="flex items-center gap-2">
-                      {uploadStep > 1 ? <Check className="w-4 h-4 text-tertiary" /> : <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />}
-                      Step 1: Uploading & validating format
-                    </span>
-                    <span className="font-mono text-[10px]">{uploadStep >= 1 ? '100%' : '0%'}</span>
-                  </div>
-
-                  <div className={`flex items-center justify-between text-xs font-medium ${uploadStep >= 2 ? 'text-primary font-semibold' : 'text-outline'}`}>
-                    <span className="flex items-center gap-2">
-                      {uploadStep > 2 ? <Check className="w-4 h-4 text-tertiary" /> : uploadStep === 2 ? <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> : <div className="w-3.5 h-3.5" />}
-                      Step 2: Scanning yard boundaries & sun exposure
-                    </span>
-                    <span className="font-mono text-[10px]">{uploadStep >= 2 ? '100%' : '0%'}</span>
-                  </div>
-
-                  <div className={`flex items-center justify-between text-xs font-medium ${uploadStep >= 3 ? 'text-primary font-semibold' : 'text-outline'}`}>
-                    <span className="flex items-center gap-2">
-                      {uploadStep > 3 ? <Check className="w-4 h-4 text-tertiary" /> : uploadStep === 3 ? <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> : <div className="w-3.5 h-3.5" />}
-                      Step 3: Calibrating 3D depth spatial grid
-                    </span>
-                    <span className="font-mono text-[10px]">{uploadStep >= 3 ? '100%' : '0%'}</span>
-                  </div>
-
-                  <div className={`flex items-center justify-between text-xs font-medium ${uploadStep >= 4 ? 'text-tertiary font-semibold' : 'text-outline'}`}>
-                    <span className="flex items-center gap-2">
-                      {uploadStep >= 4 ? <Check className="w-4 h-4 text-tertiary" /> : <div className="w-3.5 h-3.5" />}
-                      Step 4: Studio Spatial Canvas Ready!
-                    </span>
-                    <span className="font-mono text-[10px]">{uploadStep >= 4 ? 'Ready' : 'Pending'}</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* STATE 2: Start Your Project — just the photo; everything else lives in the side panel */}
-            {!isUploading && !selectedImage && (
+            {/* STATE 1: Start Your Project — just the photo; everything else lives in the side panel */}
+            {!selectedImage && (
               <IntakeForm
                 onSubmit={(file) => {
                   const url = URL.createObjectURL(file);
-                  startUploadProcess(url, file.name, file);
+                  loadPhoto(url, file.name, file);
                 }}
                 onUseLink={() => setShowLinkModal(true)}
                 onUseSample={() => setShowPastModal(true)}
               />
             )}
 
-            {/* STATE 3: Loaded Image & Active Viewport Tabs */}
-            {!isUploading && selectedImage && (
+            {/* STATE 2: Loaded Image & Active Viewport Tabs */}
+            {selectedImage && (
               <div className="w-full h-full flex flex-col space-y-4">
 
                 {/* Viewport Toolbar Navigation */}
@@ -881,61 +818,6 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                       )}
 
                     </div>
-
-                    {/* Concept Options — the active render plus 2 fast style-preset thumbnails; tapping one triggers a real regeneration */}
-                    {expertDesign && (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
-                            <Sparkles className="w-3.5 h-3.5 text-primary" />
-                            <span>Concept Options</span>
-                          </span>
-                          <span className="text-[10px] text-secondary">Tap a style to generate that concept</span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-2">
-                          {[
-                            { optionStyle: style, thumbnail: renderedImageUrl || getFallbackRenderImage(style, describeText) },
-                            ...STYLE_OPTIONS.filter((s) => s !== style).slice(0, 2).map((s) => ({
-                              optionStyle: s,
-                              thumbnail: getFallbackRenderImage(s, ''),
-                            })),
-                          ].map((opt) => {
-                            const isActive = opt.optionStyle === style;
-                            return (
-                              <button
-                                key={opt.optionStyle}
-                                onClick={() => {
-                                  if (!isActive && !isGenerating) {
-                                    setStyle(opt.optionStyle);
-                                    handleGenerate(opt.optionStyle);
-                                  }
-                                }}
-                                disabled={isGenerating}
-                                className={`relative rounded-xl overflow-hidden border-2 transition-all text-left group disabled:cursor-not-allowed ${
-                                  isActive ? 'border-primary ring-2 ring-primary/30' : 'border-outline/20 hover:border-primary/50'
-                                }`}
-                              >
-                                <div className="aspect-4/3 w-full overflow-hidden bg-on-surface">
-                                  <img
-                                    src={opt.thumbnail}
-                                    alt={opt.optionStyle}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                                  />
-                                </div>
-                                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent p-2">
-                                  <span className="text-[10px] font-bold text-white block truncate">{opt.optionStyle}</span>
-                                </div>
-                                {isActive && (
-                                  <span className="absolute top-1.5 right-1.5 bg-primary text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">
-                                    Active
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
 
                     {/* Interactive Prompt Refinement Bar */}
                     <div className="bg-surface p-3.5 rounded-2xl border border-outline/20 space-y-2.5 text-left">
@@ -1497,23 +1379,13 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
           {/* ==================== RIGHT CONTROL SIDEBAR ==================== */}
           <div className="lg:col-span-5 xl:col-span-4 bg-white border border-outline/25 rounded-3xl p-6 shadow-sm text-left space-y-5">
 
-            <div className="flex items-start justify-between gap-2 pb-3 border-b border-outline/15">
-              <div>
-                <h3 className="text-lg font-bold font-serif-display text-on-surface">
-                  Design Brief
-                </h3>
-                <p className="text-xs text-on-surface-variant mt-0.5 leading-snug">
-                  Set your site, budget, and style here — before or after your first render.
-                </p>
-              </div>
-
-              <button
-                onClick={handleResetSettings}
-                className="text-xs font-semibold text-on-surface-variant hover:text-primary transition-colors shrink-0 flex items-center gap-1 pt-0.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset</span>
-              </button>
+            <div className="pb-3 border-b border-outline/15">
+              <h3 className="text-lg font-bold font-serif-display text-on-surface">
+                Design Brief
+              </h3>
+              <p className="text-xs text-on-surface-variant mt-0.5 leading-snug">
+                Set your site, budget, and style, then generate.
+              </p>
             </div>
 
             <RefinePanel
@@ -1535,7 +1407,6 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
               onSizePresetChange={applySizePreset}
               isGenerating={isGenerating}
               hasImage={!!selectedImage}
-              hasDesign={!!expertDesign}
               onUpdate={() => handleGenerate()}
             />
 
@@ -1624,7 +1495,7 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                 <div
                   key={pastImg.id}
                   onClick={() => {
-                    startUploadProcess(pastImg.url, pastImg.title);
+                    loadPhoto(pastImg.url, pastImg.title);
                     setShowPastModal(false);
                   }}
                   className="p-3 rounded-2xl border border-outline/20 hover:border-primary bg-surface hover:bg-surface-container-low transition-all cursor-pointer group space-y-2"
