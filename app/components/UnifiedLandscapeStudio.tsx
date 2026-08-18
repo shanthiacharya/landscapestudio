@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Check,
   Loader2,
+  AlertCircle,
   Eye,
   TreePine,
   DollarSign,
@@ -28,12 +29,23 @@ import {
 import { useRouter } from 'next/navigation';
 import { pdf } from '@react-pdf/renderer';
 import { ExpertLandscapeDesign, PlantItem, HardscapeItem, DesignSkeleton } from '@/lib/types';
-import { reconcileWithSkeleton } from '@/lib/reconcileDesign';
+import { reconcileWithSkeleton, skeletonFromDesign } from '@/lib/reconcileDesign';
 import { filterPlantsByWater, getPlantList } from '@/lib/designSelectors';
 import { EstimateDocument } from './pdf/EstimateDocument';
 import { useAuth } from './AuthProvider';
 import { IntakeForm } from './IntakeForm';
 import { RefinePanel } from './RefinePanel';
+
+type StepKey = 'design' | 'render' | 'cost' | 'pdf';
+
+// User-language first. The mechanics are in the console; what the homeowner
+// needs is what survived and what to do next.
+const STEP_ERROR_COPY: Record<StepKey, string> = {
+  design: "We couldn't generate a design for this yard. Nothing was produced — this is usually temporary.",
+  render: "The 3D render didn't come through. Your plan and estimate below are unaffected.",
+  cost: "We couldn't price this design, so no estimate or PDF is available yet.",
+  pdf: "The PDF estimate didn't generate.",
+};
 
 // Transformed 3D Render Image Assets
 const modernZenRender = '/images/modern_zen_render_1786145449715.jpg';
@@ -137,10 +149,22 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const [isGenerating, setIsGenerating] = useState(false);
   const [isEstimatingCost, setIsEstimatingCost] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+  // The budget fitter trims the design *after* the first render is already
+  // drawn, so a trimmed run re-renders from the fitted design. Tracked
+  // separately from isGenerating: the user is watching a finished image get
+  // replaced, and needs to know why.
+  const [isReRendering, setIsReRendering] = useState(false);
+  const [renderIsPreBudget, setRenderIsPreBudget] = useState(false);
+  // Per-step failures. Each surfaces where the missing thing would have been,
+  // so one step failing never blanks another's output.
+  const [stepErrors, setStepErrors] = useState<Partial<Record<StepKey, string>>>({});
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   // Monotonic guard so a slow/stale in-flight handleGenerate run (e.g. from a
   // rapid style re-click) can never overwrite state committed by a newer run.
   const generationRunIdRef = useRef(0);
+  // The exact body of the last render request, kept so "Try again" on a failed
+  // render can replay it without re-encoding the photo or re-deriving a prompt.
+  const lastRenderBodyRef = useRef<Record<string, string> | null>(null);
 
   // Studio Control Sidebar States
   const [describeText, setDescribeText] = useState('');
@@ -277,6 +301,32 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
   // Accepts an optional style override so concept-thumbnail clicks can trigger
   // a real regeneration for that style without waiting on setStyle to flush.
   //
+  // Single path to /api/generate-render, shared by the first render, the
+  // post-budget-trim re-render, and the retry — so all three build the request
+  // body the same way and the retry never has to re-encode the photo.
+  const requestRender = async (
+    promptText: string,
+    imageBase64: string | null,
+    imageFile: File | null,
+    imageUrl: string
+  ): Promise<{ success?: boolean; imageUrl?: string }> => {
+    const renderBody: Record<string, string> = { prompt: promptText };
+    if (imageFile) {
+      renderBody.imageBase64 = imageBase64 as string;
+      renderBody.mimeType = imageFile.type || 'image/jpeg';
+    } else {
+      renderBody.imageUrl = imageUrl;
+    }
+    lastRenderBodyRef.current = renderBody;
+
+    const res = await fetch('/api/generate-render', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(renderBody),
+    });
+    return res.json();
+  };
+
   // Pipeline: fires the fast "design skeleton" call AND the (much slower)
   // full detailed design call AT THE SAME TIME — the full design's latency
   // is dominated by its large output (20-35 plants), not by its input, so
@@ -303,6 +353,9 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
     setPdfBlobUrl(null);
     setIsEstimatingCost(false);
     setIsGeneratingPdf(false);
+    setIsReRendering(false);
+    setRenderIsPreBudget(false);
+    setStepErrors({});
 
     try {
       const designRequestBody = {
@@ -317,13 +370,13 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
         user_notes: describeText || `${spaceType} with ${hardscapeMaterial} hardscaping.`,
       };
 
-      const skeletonPromise: Promise<{ skeleton?: DesignSkeleton }> = fetch('/api/generate-design-skeleton', {
+      const skeletonPromise: Promise<{ skeleton?: DesignSkeleton; source?: string }> = fetch('/api/generate-design-skeleton', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(designRequestBody),
       }).then((r) => r.json());
 
-      const fullDesignPromise: Promise<{ design?: ExpertLandscapeDesign }> = fetch('/api/generate-expert-design', {
+      const fullDesignPromise: Promise<{ design?: ExpertLandscapeDesign; source?: string }> = fetch('/api/generate-expert-design', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(designRequestBody),
@@ -337,25 +390,12 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
       const renderPromise = (async () => {
         const [skeletonData, imageBase64] = await Promise.all([skeletonPromise, imageBase64Promise]);
         const skeleton = skeletonData.skeleton;
-        const renderBody: Record<string, string> = {
-          prompt: skeleton
-            ? buildEnrichedRenderPrompt(skeleton, effectiveStyle)
-            : describeText
-              ? `Transform this yard photo into a ${effectiveStyle} landscape design: ${describeText}. Preserve the original camera angle and perspective.`
-              : `Transform this yard photo into a photorealistic ${effectiveStyle} landscape design with ${hardscapeMaterial} hardscaping. Preserve the original camera angle and perspective.`,
-        };
-        if (effectiveImageFile) {
-          renderBody.imageBase64 = imageBase64 as string;
-          renderBody.mimeType = effectiveImageFile.type || 'image/jpeg';
-        } else {
-          renderBody.imageUrl = effectiveImageUrl;
-        }
-        const res = await fetch('/api/generate-render', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(renderBody),
-        });
-        return res.json();
+        const prompt = skeleton
+          ? buildEnrichedRenderPrompt(skeleton, effectiveStyle)
+          : describeText
+            ? `Transform this yard photo into a ${effectiveStyle} landscape design: ${describeText}. Preserve the original camera angle and perspective.`
+            : `Transform this yard photo into a photorealistic ${effectiveStyle} landscape design with ${hardscapeMaterial} hardscaping. Preserve the original camera angle and perspective.`;
+        return requestRender(prompt, imageBase64, effectiveImageFile, effectiveImageUrl);
       })();
 
       const [skeletonResult, fullDesignResult, renderResult] = await Promise.allSettled([
@@ -366,43 +406,98 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
 
       if (!isCurrentRun()) return;
 
+      let renderSucceeded = false;
       if (renderResult.status === 'fulfilled' && renderResult.value?.success && renderResult.value.imageUrl) {
         setRenderedImageUrl(renderResult.value.imageUrl);
-      } else if (renderResult.status === 'rejected') {
-        console.error('Failed to generate render:', renderResult.reason);
+        renderSucceeded = true;
+      } else {
+        if (renderResult.status === 'rejected') {
+          console.error('Failed to generate render:', renderResult.reason);
+        }
+        setStepErrors((prev) => ({ ...prev, render: STEP_ERROR_COPY.render }));
       }
 
+      // A `source: 'fallback'` response is a 200 carrying a canned design that
+      // has nothing to do with this yard. Treating it as success is how a
+      // generic plan ends up priced and exported as a contractor-ready PDF, so
+      // it counts as a failure here.
+      const designIsFallback =
+        fullDesignResult.status === 'fulfilled' && fullDesignResult.value.source === 'fallback';
+
       let resolvedDesign: ExpertLandscapeDesign | null = null;
-      if (fullDesignResult.status === 'fulfilled' && fullDesignResult.value.design) {
+      if (fullDesignResult.status === 'fulfilled' && fullDesignResult.value.design && !designIsFallback) {
         resolvedDesign = fullDesignResult.value.design;
-        if (skeletonResult.status === 'fulfilled' && skeletonResult.value.skeleton) {
+        if (
+          skeletonResult.status === 'fulfilled' &&
+          skeletonResult.value.skeleton &&
+          skeletonResult.value.source !== 'fallback'
+        ) {
           resolvedDesign = reconcileWithSkeleton(resolvedDesign, skeletonResult.value.skeleton);
         }
         setExpertDesign(resolvedDesign);
-      } else if (fullDesignResult.status === 'rejected') {
-        console.error('Failed to generate expert design:', fullDesignResult.reason);
+      } else {
+        if (fullDesignResult.status === 'rejected') {
+          console.error('Failed to generate expert design:', fullDesignResult.reason);
+        } else if (designIsFallback) {
+          console.error('Design route fell back to canned content; treating as failure.');
+        }
+        setStepErrors((prev) => ({ ...prev, design: STEP_ERROR_COPY.design }));
       }
 
       if (!resolvedDesign) return;
 
       // Step 2: cost estimate (deterministic, off the full design).
       setIsEstimatingCost(true);
+      let trimmedToBudget = false;
       try {
         const costRes = await fetch('/api/estimate-cost', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ design: resolvedDesign, budget }),
         });
+        if (!costRes.ok) throw new Error(`estimate-cost responded ${costRes.status}`);
         const costData = await costRes.json();
         if (!isCurrentRun()) return;
         if (costData.design) {
           resolvedDesign = costData.design;
           setExpertDesign(resolvedDesign);
         }
+        trimmedToBudget = (costData.budgetFit?.adjustments?.length ?? 0) > 0;
       } catch (costErr) {
         console.error('Failed to estimate cost:', costErr);
+        if (isCurrentRun()) setStepErrors((prev) => ({ ...prev, cost: STEP_ERROR_COPY.cost }));
       } finally {
         if (isCurrentRun()) setIsEstimatingCost(false);
+      }
+
+      // Step 2b: the fitter just changed the design out from under the render.
+      // The image was drawn from the pre-trim skeleton, so it can be showing
+      // plants and materials this plan no longer contains — re-render from the
+      // fitted design so the picture matches the quote.
+      if (trimmedToBudget && renderSucceeded && resolvedDesign && isCurrentRun()) {
+        setIsReRendering(true);
+        try {
+          const imageBase64 = await imageBase64Promise;
+          const rerender = await requestRender(
+            buildEnrichedRenderPrompt(skeletonFromDesign(resolvedDesign), effectiveStyle),
+            imageBase64,
+            effectiveImageFile,
+            effectiveImageUrl
+          );
+          if (!isCurrentRun()) return;
+          if (rerender?.success && rerender.imageUrl) {
+            setRenderedImageUrl(rerender.imageUrl);
+          } else {
+            // Keep the first image rather than blanking the canvas, but stop
+            // presenting it as a picture of this plan.
+            setRenderIsPreBudget(true);
+          }
+        } catch (rerenderErr) {
+          console.error('Failed to re-render after budget fit:', rerenderErr);
+          if (isCurrentRun()) setRenderIsPreBudget(true);
+        } finally {
+          if (isCurrentRun()) setIsReRendering(false);
+        }
       }
 
       if (!resolvedDesign || !resolvedDesign.estimated_cost) return;
@@ -418,16 +513,70 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
         setPdfBlobUrl(URL.createObjectURL(blob));
       } catch (pdfErr) {
         console.error('Failed to generate PDF estimate:', pdfErr);
+        if (isCurrentRun()) setStepErrors((prev) => ({ ...prev, pdf: STEP_ERROR_COPY.pdf }));
       } finally {
         if (isCurrentRun()) setIsGeneratingPdf(false);
       }
     } catch (err) {
       console.error("Failed to generate design layout:", err);
+      // Nothing downstream ran, so the design never landed — say so rather
+      // than leaving a stopped spinner that looks like a finished run.
+      if (isCurrentRun()) setStepErrors((prev) => ({ ...prev, design: STEP_ERROR_COPY.design }));
     } finally {
       if (isCurrentRun()) {
         setIsGenerating(false);
         setViewMode('after');
       }
+    }
+  };
+
+  // Retries scoped to the step that failed, so a working render isn't thrown
+  // away to recover a failed estimate (and vice versa). The design is the root
+  // input, so its retry is a full re-run — everything else resumes in place.
+  const retryRender = async () => {
+    const body = lastRenderBodyRef.current;
+    if (!body) return;
+    setStepErrors((prev) => ({ ...prev, render: undefined }));
+    setIsReRendering(true);
+    try {
+      const res = await fetch('/api/generate-render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (data?.success && data.imageUrl) {
+        setRenderedImageUrl(data.imageUrl);
+        setRenderIsPreBudget(false);
+      } else {
+        setStepErrors((prev) => ({ ...prev, render: STEP_ERROR_COPY.render }));
+      }
+    } catch (err) {
+      console.error('Retry render failed:', err);
+      setStepErrors((prev) => ({ ...prev, render: STEP_ERROR_COPY.render }));
+    } finally {
+      setIsReRendering(false);
+    }
+  };
+
+  const retryCost = async () => {
+    if (!expertDesign) return;
+    setStepErrors((prev) => ({ ...prev, cost: undefined }));
+    setIsEstimatingCost(true);
+    try {
+      const res = await fetch('/api/estimate-cost', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ design: expertDesign, budget }),
+      });
+      if (!res.ok) throw new Error(`estimate-cost responded ${res.status}`);
+      const data = await res.json();
+      if (data.design) setExpertDesign(data.design);
+    } catch (err) {
+      console.error('Retry cost estimate failed:', err);
+      setStepErrors((prev) => ({ ...prev, cost: STEP_ERROR_COPY.cost }));
+    } finally {
+      setIsEstimatingCost(false);
     }
   };
 
@@ -738,6 +887,54 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                           className="w-full h-full object-cover filter contrast-[1.08] brightness-[1.02]"
                         />
 
+                        {/* The budget fitter changed the plan after this image
+                            was drawn, so it's being redrawn to match. */}
+                        {isReRendering && (
+                          <div className="absolute inset-0 bg-on-surface/70 backdrop-blur-xs flex flex-col items-center justify-center gap-3 text-center px-6 z-10">
+                            <Loader2 className="w-7 h-7 animate-spin text-white" />
+                            <span className="text-white text-sm font-semibold">
+                              Updating the render to match your budget…
+                            </span>
+                            <span className="text-white/80 text-xs max-w-xs">
+                              Your plan changed when we fitted it to your budget, so the image is being redrawn.
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Re-render failed: keep the picture, stop implying it
+                            depicts the plan below it. */}
+                        {renderIsPreBudget && !isReRendering && (
+                          <div className="absolute inset-x-3 top-12 z-10 pointer-events-auto">
+                            <div className="bg-amber-500/95 text-on-surface text-[11px] font-semibold px-3 py-2 rounded-xl shadow-md flex items-center justify-between gap-2">
+                              <span>This image shows the design before it was fitted to your budget.</span>
+                              <button
+                                onClick={retryRender}
+                                className="shrink-0 underline underline-offset-2 hover:no-underline cursor-pointer"
+                              >
+                                Update it
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Render failed outright. The plan, plants, and
+                            estimate are unaffected and stay on their tabs. */}
+                        {stepErrors.render && !isReRendering && (
+                          <div className="absolute inset-0 bg-surface flex flex-col items-center justify-center gap-3 text-center px-8 z-10">
+                            <AlertCircle className="w-8 h-8 text-amber-600" />
+                            <span className="text-sm font-bold text-on-surface">Render unavailable</span>
+                            <span className="text-xs text-on-surface-variant max-w-sm">
+                              {stepErrors.render}
+                            </span>
+                            <button
+                              onClick={retryRender}
+                              className="mt-1 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-container transition-colors cursor-pointer"
+                            >
+                              Try again
+                            </button>
+                          </div>
+                        )}
+
                         {/* pb-16 keeps the cost bar clear of the Before/After
                             toggle and Save-image button pinned at bottom-4. */}
                         <div className="absolute inset-0 bg-gradient-to-t from-on-surface/80 via-transparent to-transparent flex flex-col justify-between p-4 pb-16 pointer-events-none">
@@ -747,7 +944,9 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                                 <span>{style} 3D Redesign Render</span>
                               </div>
                               <div className="bg-on-surface/80 text-surface-container-low text-[10px] font-mono px-2.5 py-1 rounded border border-white/20">
-                                {renderedImageUrl ? 'AI Spatial Transformation Applied' : 'Preview (sample render)'}
+                                {renderedImageUrl && !stepErrors.render
+                                  ? 'AI Spatial Transformation Applied'
+                                  : 'Preview (sample render)'}
                               </div>
                             </div>
 
@@ -758,9 +957,19 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                                 spatial data lives in the 2D CAD Blueprint, which plots
                                 each plant's actual position.x/y. */}
 
-                            <div className="text-white text-xs flex items-center bg-on-surface/80 p-3 rounded-xl border border-white/10 backdrop-blur-xs">
-                              <span>Est. Material Total: <strong className="text-emerald-400">${expertDesign?.estimated_cost?.total_materials.toLocaleString() || '1,850'}</strong></span>
-                            </div>
+                            {/* Only ever show a real figure. This used to fall
+                                back to a hardcoded $1,850, which meant a failed
+                                or still-running design displayed a confident
+                                price that was never computed from anything. */}
+                            {expertDesign?.estimated_cost?.total_materials != null ? (
+                              <div className="text-white text-xs flex items-center bg-on-surface/80 p-3 rounded-xl border border-white/10 backdrop-blur-xs">
+                                <span>Est. Material Total: <strong className="text-emerald-400">${expertDesign.estimated_cost.total_materials.toLocaleString()}</strong></span>
+                              </div>
+                            ) : (
+                              <div className="text-white/80 text-xs flex items-center bg-on-surface/80 p-3 rounded-xl border border-white/10 backdrop-blur-xs">
+                                <span>{isGenerating ? 'Pricing this design…' : 'No estimate yet'}</span>
+                              </div>
+                            )}
                           </div>
                       </div>
 
@@ -892,6 +1101,27 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                         </button>
                       </div>
                     </div>
+
+                    {/* The design call failed or fell back to canned content.
+                        Anything that did succeed — typically the render — is
+                        left in place above; only the plan is missing. */}
+                    {stepErrors.design && !expertDesign && !isGenerating && (
+                      <div className="bg-surface p-5 rounded-2xl border border-amber-500/40 space-y-3 text-left">
+                        <span className="text-sm font-bold text-on-surface flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 text-amber-600" />
+                          <span>No design was generated</span>
+                        </span>
+                        <p className="text-xs text-on-surface-variant leading-relaxed max-w-lg">
+                          {stepErrors.design}
+                        </p>
+                        <button
+                          onClick={() => handleGenerate()}
+                          className="px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-container transition-colors cursor-pointer"
+                        >
+                          Try again
+                        </button>
+                      </div>
+                    )}
 
                     {/* Quick Summary Card */}
                     {expertDesign && (
@@ -1226,6 +1456,41 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                 {/* TAB CONTENT 4: Contractor Cost Estimate & Export */}
                 {activeViewportTab === 'costExport' && expertDesign && (
                   <div className="p-5 rounded-2xl bg-white border border-outline/20 space-y-5">
+
+                    {/* Pricing is deterministic, so a failure here is a
+                        transport problem — the design itself is intact. */}
+                    {stepErrors.cost && (
+                      <div className="p-4 rounded-xl bg-surface border border-amber-500/40 space-y-2">
+                        <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Estimate unavailable</span>
+                        </span>
+                        <p className="text-[11px] text-on-surface-variant leading-relaxed">{stepErrors.cost}</p>
+                        <button
+                          onClick={retryCost}
+                          disabled={isEstimatingCost}
+                          className="px-3.5 py-1.5 rounded-lg bg-primary text-white text-[11px] font-bold hover:bg-primary-container transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {isEstimatingCost ? 'Retrying…' : 'Try again'}
+                        </button>
+                      </div>
+                    )}
+
+                    {stepErrors.pdf && (
+                      <div className="p-3 rounded-xl bg-surface border border-outline/25 flex items-center justify-between gap-3">
+                        <span className="text-[11px] text-on-surface-variant flex items-center gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          {stepErrors.pdf} The estimate above is unaffected.
+                        </span>
+                        <button
+                          onClick={handleDownloadPdfEstimate}
+                          className="shrink-0 text-[11px] font-bold text-primary underline underline-offset-2 hover:no-underline cursor-pointer"
+                        >
+                          Try again
+                        </button>
+                      </div>
+                    )}
+
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-outline/15 pb-3">
                       <div>
                         <h4 className="font-serif-display text-base font-bold text-on-surface flex items-center gap-2">

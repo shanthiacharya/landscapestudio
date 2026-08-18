@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { reconcileWithSkeleton } from '@/lib/reconcileDesign';
-import { DesignSkeleton } from '@/lib/types';
+import { reconcileWithSkeleton, skeletonFromDesign } from '@/lib/reconcileDesign';
+import { DesignSkeleton, ExpertLandscapeDesign, PlantItem } from '@/lib/types';
 import { loadFixtureDesigns } from './helpers';
 
 const fixtures = loadFixtureDesigns();
@@ -63,5 +63,107 @@ describe('reconcileWithSkeleton', () => {
     expect(result.hardscape).toEqual(design.hardscape);
     expect(result.zones).toEqual(design.zones);
     expect(result.design_name).toBe(design.design_name);
+  });
+});
+
+const plant = (over: Partial<PlantItem>): PlantItem => ({
+  id: 'p',
+  common_name: 'Plant',
+  scientific_name: 'Plantus',
+  quantity: 1,
+  mature_height_ft: 3,
+  mature_width_ft: 3,
+  spacing_ft: 3,
+  water_needs: 'low',
+  sun_exposure: ['full_sun'],
+  bloom_color: 'white',
+  bloom_season: 'spring',
+  category: 'perennial',
+  cost_per_unit: 10,
+  hardiness_zones: ['7a'],
+  position: { x: 0, y: 0 },
+  notes: '',
+  ...over,
+});
+
+describe('skeletonFromDesign', () => {
+  it.each(fixtures)('$name: carries the focal point across unchanged', ({ design }) => {
+    const result = skeletonFromDesign(design);
+    expect(result.focal_point.type).toBe(design.focal_point.type);
+    expect(result.focal_point.description).toBe(design.focal_point.description);
+    expect(result.design_name).toBe(design.design_name);
+  });
+
+  it.each(fixtures)('$name: names at most four plants, all real', ({ design }) => {
+    const result = skeletonFromDesign(design);
+    // buildEnrichedRenderPrompt only ever names four.
+    expect(result.signature_plants.length).toBeLessThanOrEqual(4);
+
+    // Every named plant must exist in the design — the whole point is that
+    // the re-render depicts what the homeowner is actually quoted for.
+    const realNames = design.plants.map((p) => p.common_name);
+    for (const p of result.signature_plants) {
+      expect(realNames).toContain(p.common_name);
+    }
+  });
+
+  it.each(fixtures)('$name: picks the largest hardscape element material', ({ design }) => {
+    const result = skeletonFromDesign(design);
+    const largest = [...design.hardscape].sort(
+      (a, b) =>
+        b.dimensions.length * b.dimensions.width - a.dimensions.length * a.dimensions.width
+    )[0];
+    expect(result.hardscape_material).toBe(largest.material);
+  });
+
+  it('orders by category weight first, then by quantity', () => {
+    const design = {
+      design_name: 'Test',
+      focal_point: { type: 'fire_pit', description: 'A fire pit', dimensions: { width: 4, depth: 4 }, position: { x: 0, y: 0 } },
+      plants: [
+        plant({ common_name: 'Groundcover', category: 'groundcover', quantity: 200 }),
+        plant({ common_name: 'Small Perennial', category: 'perennial', quantity: 2 }),
+        plant({ common_name: 'Big Perennial', category: 'perennial', quantity: 30 }),
+        plant({ common_name: 'Maple', category: 'tree', quantity: 1 }),
+        plant({ common_name: 'Boxwood', category: 'shrub', quantity: 5 }),
+      ],
+      hardscape: [
+        { id: 'h1', type: 'path', material: 'Gravel', dimensions: { length: 2, width: 2 }, position: { x: 0, y: 0 }, cost_per_sq_ft: 5 },
+        { id: 'h2', type: 'patio', material: 'Bluestone', dimensions: { length: 20, width: 15 }, position: { x: 0, y: 0 }, cost_per_sq_ft: 20 },
+      ],
+      zones: [],
+      estimated_cost: { plants: 0, hardscape: 0, total_materials: 0 },
+      maintenance_notes: '',
+    } as unknown as ExpertLandscapeDesign;
+
+    const result = skeletonFromDesign(design);
+
+    // A single tree outranks 200 groundcover plugs, because that's what the
+    // render will actually show.
+    expect(result.signature_plants.map((p) => p.common_name)).toEqual([
+      'Maple',
+      'Boxwood',
+      'Big Perennial',
+      'Small Perennial',
+    ]);
+    // Largest by area, not first in the array.
+    expect(result.hardscape_material).toBe('Bluestone');
+  });
+
+  it('survives a design the budget fitter stripped bare', () => {
+    const design = {
+      design_name: 'Bare Minimum',
+      focal_point: { type: 'seating', description: 'A bench', dimensions: { width: 4, depth: 2 }, position: { x: 0, y: 0 } },
+      plants: [],
+      hardscape: [],
+      zones: [],
+      estimated_cost: { plants: 0, hardscape: 0, total_materials: 0 },
+      maintenance_notes: '',
+    } as unknown as ExpertLandscapeDesign;
+
+    expect(() => skeletonFromDesign(design)).not.toThrow();
+    const result = skeletonFromDesign(design);
+    expect(result.signature_plants).toEqual([]);
+    expect(result.hardscape_material).toBe('Bare Minimum');
   });
 });
