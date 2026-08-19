@@ -48,24 +48,61 @@ export default function DashboardPage() {
       setUser(authUser);
 
       // Fetch user profile
-      const { data: profile, error: profileError } = await supabase
+      let { data: profile, error: profileError } = await supabase
         .from('user_profiles')
         .select('subscription_tier, projects_created_count')
         .eq('id', authUser.id)
         .single();
 
+      // If profile doesn't exist, create it
       if (profileError || !profile) {
-        console.error('Failed to fetch profile:', profileError);
-      } else {
+        console.log('Creating user profile...');
+        const { data: newProfile, error: insertError } = await supabase
+          .from('user_profiles')
+          .insert({
+            id: authUser.id,
+            subscription_tier: 'free',
+            projects_created_count: 0,
+          })
+          .select()
+          .single();
+
+        if (insertError) {
+          console.error('Failed to create profile:', insertError);
+        } else {
+          profile = newProfile;
+        }
+      }
+
+      if (profile) {
         setUserProfile(profile);
       }
 
       // Fetch user's projects
-      const { data: projectsData, error: projectsError } = await supabase
+      let { data: projectsData, error: projectsError } = await supabase
         .from('projects')
         .select('id, project_name, space_type, yard_size, created_at')
         .eq('user_id', authUser.id)
         .order('created_at', { ascending: false });
+
+      // If no projects exist, create default project
+      if (!projectsError && (!projectsData || projectsData.length === 0)) {
+        console.log('Creating default project...');
+        const { data: newProject, error: insertError } = await supabase
+          .from('projects')
+          .insert({
+            user_id: authUser.id,
+            project_name: 'My First Yard',
+            space_type: 'Backyard Patio',
+          })
+          .select();
+
+        if (insertError) {
+          console.error('Failed to create project:', insertError);
+        } else if (newProject) {
+          projectsData = newProject;
+        }
+      }
 
       if (!projectsError && projectsData) {
         setProjects(projectsData);
