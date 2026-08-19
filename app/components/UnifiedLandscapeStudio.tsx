@@ -35,6 +35,8 @@ import { EstimateDocument } from './pdf/EstimateDocument';
 import { useAuth } from './AuthProvider';
 import { IntakeForm } from './IntakeForm';
 import { RefinePanel } from './RefinePanel';
+import { PaywallModal } from './PaywallModal';
+import { useConceptUsage } from '@/lib/hooks/useConceptUsage';
 
 type StepKey = 'design' | 'render' | 'cost' | 'pdf';
 
@@ -142,6 +144,10 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const [showLinkModal, setShowLinkModal] = useState(false);
   const [linkInput, setLinkInput] = useState('');
   const [showPastModal, setShowPastModal] = useState(false);
+  const [showPaywall, setShowPaywall] = useState(false);
+
+  // Concept usage tracking
+  const { usage, incrementUsage } = useConceptUsage(user?.id);
 
   // Studio Viewport Tabs
   const [activeViewportTab, setActiveViewportTab] = useState<'render3d' | 'blueprint2d' | 'nurseryCatalog' | 'costExport'>('render3d');
@@ -337,6 +343,12 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
   // (reconcileWithSkeleton), not by request sequencing. Then: cost estimate
   // -> PDF. See /Users/shanthiacharya/.claude/plans/enrich-the-render-declarative-charm.md.
   const handleGenerate = async () => {
+    // Check if user can generate (free tier concept limit)
+    if (!usage.canGenerate) {
+      setShowPaywall(true);
+      return;
+    }
+
     // selectedImage is guaranteed set by this point — IntakeForm / the link
     // and sample modals all set it before this can be called.
     const effectiveImageUrl = selectedImage || '';
@@ -461,6 +473,10 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
         if (costData.design) {
           resolvedDesign = costData.design;
           setExpertDesign(resolvedDesign);
+          // Increment usage for free tier
+          if (user?.id) {
+            await incrementUsage(user.id);
+          }
         }
         trimmedToBudget = (costData.budgetFit?.adjustments?.length ?? 0) > 0;
       } catch (costErr) {
@@ -1859,6 +1875,13 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
         </div>
       )}
 
+      <PaywallModal
+        isOpen={showPaywall}
+        onClose={() => setShowPaywall(false)}
+        onUpgrade={() => {
+          router.push('/pricing');
+        }}
+      />
     </div>
   );
 };
