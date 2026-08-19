@@ -32,15 +32,28 @@ export function useConceptUsage(userId?: string) {
       const { data: profile, error: profileError } = await supabase
         .from('user_profiles')
         .select('subscription_tier')
-        .eq('id', uid)
-        .single();
+        .eq('id', uid);
 
-      if (profileError || !profile) {
+      if (profileError) {
         console.error('Failed to fetch profile:', profileError);
         return;
       }
 
-      const tier = profile.subscription_tier;
+      if (!profile || profile.length === 0) {
+        console.warn('User profile not found, assuming free tier');
+        setUsage({
+          used: 0,
+          limit: 3,
+          tier: 'free',
+          canGenerate: true,
+          isLoading: false,
+        });
+        return;
+      }
+
+      const profileData = profile[0];
+
+      const tier = profileData.subscription_tier;
 
       // For paid tier, unlimited concepts
       if (tier === 'paid') {
