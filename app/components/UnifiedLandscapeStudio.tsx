@@ -145,7 +145,7 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
 
   // Studio Viewport Tabs
   const [activeViewportTab, setActiveViewportTab] = useState<'render3d' | 'blueprint2d' | 'nurseryCatalog' | 'costExport'>('render3d');
-  const [viewMode, setViewMode] = useState<'before' | 'after'>('after');
+  const [viewMode, setViewMode] = useState<'before' | 'after'>('before');
   const [isGenerating, setIsGenerating] = useState(false);
   const [isEstimatingCost, setIsEstimatingCost] = useState(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
@@ -875,17 +875,18 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                         </div>
                       </div>
 
-                      {/* After Mode */}
-                      <div
-                        className={`absolute inset-0 transition-opacity duration-500 ease-in-out ${
-                          viewMode === 'after' ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                        }`}
-                      >
-                        <img
-                          src={renderedImageUrl || getFallbackRenderImage(style, describeText)}
-                          alt="3D Redesign Render"
-                          className="w-full h-full object-cover filter contrast-[1.08] brightness-[1.02]"
-                        />
+                      {/* After Mode — only render when actual render exists */}
+                      {renderedImageUrl && (
+                        <div
+                          className={`absolute inset-0 transition-opacity duration-500 ease-in-out ${
+                            viewMode === 'after' ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                          }`}
+                        >
+                          <img
+                            src={renderedImageUrl}
+                            alt="3D Redesign Render"
+                            className="w-full h-full object-cover filter contrast-[1.08] brightness-[1.02]"
+                          />
 
                         {/* The budget fitter changed the plan after this image
                             was drawn, so it's being redrawn to match. */}
@@ -971,27 +972,30 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                               </div>
                             )}
                           </div>
-                      </div>
+                        </div>
+                      )}
 
-                      {/* Before / After Toggle Buttons */}
-                      <div className="absolute bottom-4 left-4 z-20 flex items-center bg-white p-1 rounded-xl border border-outline/20 shadow-md">
-                        <button
-                          onClick={() => setViewMode('before')}
-                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                            viewMode === 'before' ? 'bg-on-surface text-white' : 'text-on-surface-variant hover:text-on-surface'
-                          }`}
-                        >
-                          Original
-                        </button>
-                        <button
-                          onClick={() => setViewMode('after')}
-                          className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                            viewMode === 'after' ? 'bg-primary text-white' : 'text-on-surface-variant hover:text-on-surface'
-                          }`}
-                        >
-                          Rendered 3D
-                        </button>
-                      </div>
+                      {/* Before / After Toggle Buttons — only show when render actually exists */}
+                      {renderedImageUrl && (
+                        <div className="absolute bottom-4 left-4 z-20 flex items-center bg-white p-1 rounded-xl border border-outline/20 shadow-md">
+                          <button
+                            onClick={() => setViewMode('before')}
+                            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                              viewMode === 'before' ? 'bg-on-surface text-white' : 'text-on-surface-variant hover:text-on-surface'
+                            }`}
+                          >
+                            Original
+                          </button>
+                          <button
+                            onClick={() => setViewMode('after')}
+                            className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                              viewMode === 'after' ? 'bg-primary text-white' : 'text-on-surface-variant hover:text-on-surface'
+                            }`}
+                          >
+                            Rendered 3D
+                          </button>
+                        </div>
+                      )}
 
                       {/* Save the render. Hidden until a real one exists — the
                           stock fallback is a remote image that can't be downloaded. */}
@@ -1028,8 +1032,9 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
 
                     </div>
 
-                    {/* Interactive Prompt Refinement Bar */}
-                    <div className="bg-surface p-3.5 rounded-2xl border border-outline/20 space-y-2.5 text-left">
+                    {/* Interactive Prompt Refinement Bar — only show after design is generated */}
+                    {expertDesign && (
+                      <div className="bg-surface p-3.5 rounded-2xl border border-outline/20 space-y-2.5 text-left">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
                           <Wand2 className="w-3.5 h-3.5 text-primary" />
@@ -1038,48 +1043,38 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                         <span className="text-[10px] text-secondary">Type changes & click Re-render</span>
                       </div>
 
-                      {/* Quick Prompt Refinement Chips */}
+                      {/* Quick Prompt Refinement Chips — dynamic from actual design */}
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newText = describeText ? `${describeText}, add Japanese Bloodgood Maple` : 'Add Japanese Bloodgood Maple';
-                            setDescribeText(newText);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
-                        >
-                          + Japanese Maple Tree
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newText = describeText ? `${describeText}, add Basalt Stone Fire Bowl` : 'Add Basalt Stone Fire Bowl';
-                            setDescribeText(newText);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
-                        >
-                          + Basalt Fire Bowl
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newText = describeText ? `${describeText}, add Stepping Stones & English Lavender` : 'Add Stepping Stones & English Lavender';
-                            setDescribeText(newText);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
-                        >
-                          + Stepping Stones & Lavender
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const newText = describeText ? `${describeText}, add Bamboo Water Fountain` : 'Add Bamboo Water Fountain';
-                            setDescribeText(newText);
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
-                        >
-                          + Water Fountain
-                        </button>
+                        {expertDesign && expertDesign.plants.slice(0, 3).map((plant) => (
+                          <button
+                            key={plant.id}
+                            type="button"
+                            onClick={() => {
+                              const newText = describeText
+                                ? `${describeText}, adjust ${plant.common_name}`
+                                : `Adjust ${plant.common_name}`;
+                              setDescribeText(newText);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                          >
+                            + {plant.common_name}
+                          </button>
+                        ))}
+                        {expertDesign && expertDesign.hardscape.slice(0, 1).map((hardscape) => (
+                          <button
+                            key={hardscape.id}
+                            type="button"
+                            onClick={() => {
+                              const newText = describeText
+                                ? `${describeText}, modify ${hardscape.material}`
+                                : `Modify ${hardscape.material}`;
+                              setDescribeText(newText);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white hover:bg-surface-container-low border border-outline/20 text-[11px] font-semibold text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                          >
+                            + {hardscape.material}
+                          </button>
+                        ))}
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -1100,7 +1095,48 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                           <span>Re-render Transformation</span>
                         </button>
                       </div>
-                    </div>
+                      </div>
+                    )}
+
+                    {/* Generated Design Choices Summary — consolidated below refinement section */}
+                    {expertDesign && (
+                      <div className="bg-surface-container-low p-4 rounded-2xl border border-outline/20 space-y-2 text-left">
+                        <h4 className="text-sm font-bold text-on-surface mb-3">Generated Design Choices</h4>
+                        <div className="space-y-2 text-xs text-on-surface-variant">
+                          <div>
+                            <span className="font-semibold text-on-surface">Design Name:</span> {expertDesign.design_name}
+                          </div>
+                          {expertDesign.plants.length > 0 && (
+                            <div>
+                              <span className="font-semibold text-on-surface">Total Plants:</span>{' '}
+                              <button
+                                onClick={() => setActiveViewportTab('nurseryCatalog')}
+                                className="text-primary hover:underline cursor-pointer font-medium"
+                              >
+                                {expertDesign.plants.length} species
+                              </button>
+                            </div>
+                          )}
+                          {expertDesign.hardscape.length > 0 && (
+                            <div>
+                              <span className="font-semibold text-on-surface">Hardscape Materials:</span>{' '}
+                              {expertDesign.hardscape.map((h) => h.material).join(', ')}
+                            </div>
+                          )}
+                          {expertDesign.estimated_cost && (
+                            <div>
+                              <span className="font-semibold text-on-surface">Estimated Total:</span>{' '}
+                              <button
+                                onClick={() => setActiveViewportTab('costExport')}
+                                className="text-primary hover:underline cursor-pointer font-medium"
+                              >
+                                ${expertDesign.estimated_cost.total_materials.toLocaleString()}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     {/* The design call failed or fell back to canned content.
                         Anything that did succeed — typically the render — is
@@ -1123,19 +1159,9 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                       </div>
                     )}
 
-                    {/* Quick Summary Card */}
+                    {/* Detailed Species & Hardscape Breakdown */}
                     {expertDesign && (
                       <div className="bg-surface p-4 rounded-2xl border border-outline/20 space-y-3 text-left">
-                        <div className="flex items-center justify-between border-b border-outline/15 pb-2">
-                          <h4 className="font-serif-display font-bold text-sm text-on-surface flex items-center gap-1.5">
-                            <Sparkles className="w-4 h-4 text-primary" />
-                            {expertDesign.design_name}
-                          </h4>
-                          <span className="text-xs font-mono font-bold text-primary bg-surface-container-low px-2.5 py-0.5 rounded border border-outline/20">
-                            Est. ${expertDesign.estimated_cost?.total_materials.toLocaleString()}
-                          </span>
-                        </div>
-
                         <div className="grid sm:grid-cols-2 gap-3 text-xs">
                           <div className="p-3 bg-white rounded-xl border border-outline/15">
                             <span className="font-bold block text-on-surface mb-1">Recommended Botanical Species</span>
@@ -1167,6 +1193,16 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                 )}
 
                 {/* TAB CONTENT 2: 2D Spatial CAD Blueprint */}
+                {activeViewportTab === 'blueprint2d' && !expertDesign && (
+                  <div className="py-16 flex flex-col items-center justify-center gap-3 text-center">
+                    <Compass className="w-8 h-8 text-on-surface-variant opacity-50" />
+                    <span className="text-sm font-bold text-on-surface">Generate your design to see the scaled blueprint</span>
+                    <span className="text-xs text-on-surface-variant max-w-sm">
+                      The 2D CAD blueprint will show exact plant positions and dimensions once your design is ready.
+                    </span>
+                  </div>
+                )}
+
                 {activeViewportTab === 'blueprint2d' && expertDesign && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
 
@@ -1379,6 +1415,16 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                 )}
 
                 {/* TAB CONTENT 3: Complete Nursery Plant Table */}
+                {activeViewportTab === 'nurseryCatalog' && !expertDesign && (
+                  <div className="py-16 flex flex-col items-center justify-center gap-3 text-center">
+                    <TreePine className="w-8 h-8 text-on-surface-variant opacity-50" />
+                    <span className="text-sm font-bold text-on-surface">Generate your design to see the plant catalog</span>
+                    <span className="text-xs text-on-surface-variant max-w-sm">
+                      Your complete shopping list with botanical details, quantities, and pricing will appear here.
+                    </span>
+                  </div>
+                )}
+
                 {activeViewportTab === 'nurseryCatalog' && expertDesign && (
                   <div className="p-5 rounded-2xl bg-white border border-outline/20 space-y-4">
                     <div className="flex items-center justify-between border-b border-outline/15 pb-3">
@@ -1454,6 +1500,16 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
                 )}
 
                 {/* TAB CONTENT 4: Contractor Cost Estimate & Export */}
+                {activeViewportTab === 'costExport' && !expertDesign && (
+                  <div className="py-16 flex flex-col items-center justify-center gap-3 text-center">
+                    <DollarSign className="w-8 h-8 text-on-surface-variant opacity-50" />
+                    <span className="text-sm font-bold text-on-surface">Generate your design to see the cost estimate</span>
+                    <span className="text-xs text-on-surface-variant max-w-sm">
+                      Your itemized cost breakdown, contractor estimate PDF, and budget summary will appear here.
+                    </span>
+                  </div>
+                )}
+
                 {activeViewportTab === 'costExport' && expertDesign && (
                   <div className="p-5 rounded-2xl bg-white border border-outline/20 space-y-5">
 
@@ -1646,34 +1702,37 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
 
             <div className="pb-3 border-b border-outline/15">
               <h3 className="text-lg font-bold font-serif-display text-on-surface">
-                Design Brief
+                {expertDesign ? 'Design Generated' : 'Design Brief'}
               </h3>
               <p className="text-xs text-on-surface-variant mt-0.5 leading-snug">
-                Set your site, budget, and style, then generate.
+                {expertDesign ? 'Your design is ready. Add a photo and settings to generate a new one.' : 'Set your site, budget, and style, then generate.'}
               </p>
             </div>
 
+            {/* RefinePanel is the Design Brief form: shows before generation to set parameters,
+                and after to refine with custom prompts. Always rendered to avoid hydration issues. */}
             <RefinePanel
-              zip={zip}
-              setZip={setZip}
-              sunExposure={sunExposure}
-              setSunExposure={setSunExposure}
-              yardUsers={yardUsers}
-              setYardUsers={setYardUsers}
-              maintenanceTolerance={maintenanceTolerance}
-              setMaintenanceTolerance={setMaintenanceTolerance}
-              budget={budget}
-              setBudget={setBudget}
-              style={style}
-              setStyle={setStyle}
-              spaceType={spaceType}
-              onSpaceTypeChange={handleSpaceTypeChange}
-              sizePreset={sizePreset}
-              onSizePresetChange={applySizePreset}
-              isGenerating={isGenerating}
-              hasImage={!!selectedImage}
-              onUpdate={() => handleGenerate()}
-            />
+                zip={zip}
+                setZip={setZip}
+                sunExposure={sunExposure}
+                setSunExposure={setSunExposure}
+                yardUsers={yardUsers}
+                setYardUsers={setYardUsers}
+                maintenanceTolerance={maintenanceTolerance}
+                setMaintenanceTolerance={setMaintenanceTolerance}
+                budget={budget}
+                setBudget={setBudget}
+                style={style}
+                setStyle={setStyle}
+                spaceType={spaceType}
+                onSpaceTypeChange={handleSpaceTypeChange}
+                sizePreset={sizePreset}
+                onSizePresetChange={applySizePreset}
+                isGenerating={isGenerating}
+                hasImage={!!selectedImage}
+                onUpdate={() => handleGenerate()}
+              />
+
 
           </div>
 
