@@ -34,7 +34,7 @@ export default function LoginPage() {
       if (mode === 'magic-link') {
         const { error: otpError } = await supabase.auth.signInWithOtp({
           email,
-          options: { emailRedirectTo: `${window.location.origin}/builder` },
+          options: { emailRedirectTo: `${window.location.origin}/dashboard` },
         });
         if (otpError) throw otpError;
         setMagicLinkSent(true);
@@ -42,17 +42,32 @@ export default function LoginPage() {
         const { error: signUpError } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: `${window.location.origin}/builder` },
+          options: { emailRedirectTo: `${window.location.origin}/dashboard` },
         });
         if (signUpError) throw signUpError;
-        router.push('/builder');
+        // Create default profile on signup
+        const { data: { user: newUser } } = await supabase.auth.getUser();
+        if (newUser) {
+          await supabase.from('user_profiles').insert({
+            id: newUser.id,
+            subscription_tier: 'free',
+            projects_created_count: 0,
+          });
+          // Create default project
+          await supabase.from('projects').insert({
+            user_id: newUser.id,
+            project_name: 'My First Yard',
+            space_type: 'Backyard Patio',
+          });
+        }
+        router.push('/dashboard');
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email,
           password,
         });
         if (signInError) throw signInError;
-        router.push('/builder');
+        router.push('/dashboard');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
