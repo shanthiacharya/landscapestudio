@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { TreePine, Sparkles, ArrowRight, User, LogOut } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 
@@ -11,6 +12,7 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ onOpenVisualizer, onNavigateToStudio }) => {
+  const router = useRouter();
   const { user, loading, signOut } = useAuth();
 
   const handleStudioClick = (e: React.MouseEvent) => {
@@ -22,11 +24,21 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenVisualizer, onNavigateToSt
     }
   };
 
+  const handleLogoClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    router.push('/');
+  };
+
+  const handleLogout = async () => {
+    await signOut();
+    router.push('/');
+  };
+
   return (
     <header className="sticky top-0 z-40 w-full backdrop-blur-md bg-surface/90 border-b border-outline/15 transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
         {/* Brand Logo */}
-        <a href="#" className="flex items-center gap-3 group">
+        <a href="#" onClick={handleLogoClick} className="flex items-center gap-3 group">
           <div className="w-10 h-10 rounded-xl bg-primary text-white flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
             <TreePine className="w-6 h-6 text-surface-container-low" />
           </div>
@@ -40,25 +52,27 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenVisualizer, onNavigateToSt
           </div>
         </a>
 
-        {/* Navigation Links */}
-        <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-on-surface">
-          <a href="#how-it-works" className="hover:text-primary transition-colors py-1">
-            How It Works
-          </a>
-          <button
-            onClick={handleStudioClick}
-            className="hover:text-primary transition-colors py-1 flex items-center gap-1 text-primary font-bold cursor-pointer"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Studio Engine
-          </button>
-          <a href="#pricing" className="hover:text-primary transition-colors py-1">
-            Pricing
-          </a>
-          <a href="#faq" className="hover:text-primary transition-colors py-1">
-            FAQ
-          </a>
-        </nav>
+        {/* Navigation Links - Only show when not logged in */}
+        {!user && (
+          <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-on-surface">
+            <a href="#how-it-works" className="hover:text-primary transition-colors py-1">
+              How It Works
+            </a>
+            <button
+              onClick={handleStudioClick}
+              className="hover:text-primary transition-colors py-1 flex items-center gap-1 text-primary font-bold cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Studio Engine
+            </button>
+            <a href="#pricing" className="hover:text-primary transition-colors py-1">
+              Pricing
+            </a>
+            <a href="#faq" className="hover:text-primary transition-colors py-1">
+              FAQ
+            </a>
+          </nav>
+        )}
 
         {/* Action Buttons */}
         <div className="flex items-center gap-3">
@@ -70,7 +84,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenVisualizer, onNavigateToSt
                   {user.email}
                 </span>
                 <button
-                  onClick={() => signOut()}
+                  onClick={handleLogout}
                   className="p-2 rounded-xl text-on-surface-variant hover:text-primary hover:bg-surface-container-low transition-colors cursor-pointer"
                   title="Sign out"
                 >

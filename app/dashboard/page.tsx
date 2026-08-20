@@ -88,11 +88,32 @@ export default function DashboardPage() {
       // If no projects exist, create default project
       if (!projectsError && (!projectsData || projectsData.length === 0)) {
         console.log('Creating default project...');
+
+        // Check if "My First Yard" already exists
+        const { data: existingProject } = await supabase
+          .from('projects')
+          .select('project_name')
+          .eq('user_id', authUser.id)
+          .ilike('project_name', 'My First Yard%')
+          .order('project_name', { ascending: false })
+          .limit(1);
+
+        let projectName = 'My First Yard';
+        if (existingProject && existingProject.length > 0) {
+          // Check if it's "My First Yard" or "My First Yard N"
+          const lastProject = existingProject[0].project_name;
+          const match = lastProject.match(/My First Yard(?: (\d+))?/);
+          if (match) {
+            const num = match[1] ? parseInt(match[1]) + 1 : 2;
+            projectName = `My First Yard ${num}`;
+          }
+        }
+
         const { data: newProject, error: insertError } = await supabase
           .from('projects')
           .insert({
             user_id: authUser.id,
-            project_name: 'My First Yard',
+            project_name: projectName,
             space_type: 'Backyard Patio',
           })
           .select();
