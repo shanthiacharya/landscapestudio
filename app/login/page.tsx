@@ -8,6 +8,20 @@ import { createClient } from '@/lib/supabase/client';
 
 type Mode = 'password' | 'magic-link';
 
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  over_email_send_rate_limit: "Too many attempts — wait a few minutes and try again.",
+  email_address_invalid: "That email couldn't be verified — check for typos, or try signing in if you already have an account.",
+  user_already_registered: "An account already exists for this email — try signing in instead.",
+  invalid_credentials: "Incorrect email or password.",
+  email_not_confirmed: "Check your inbox and confirm your email before signing in. Didn't get it? Try again in a few minutes.",
+};
+
+function describeAuthError(err: unknown): string {
+  const code = (err as { code?: string } | null)?.code;
+  if (code && AUTH_ERROR_MESSAGES[code]) return AUTH_ERROR_MESSAGES[code];
+  return err instanceof Error ? err.message : 'Something went wrong. Please try again.';
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>('magic-link');
@@ -70,7 +84,7 @@ export default function LoginPage() {
         router.push('/dashboard');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      setError(describeAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -111,7 +125,7 @@ export default function LoginPage() {
               <div className="grid grid-cols-2 gap-1 p-1 bg-surface rounded-xl border border-outline/20">
                 <button
                   type="button"
-                  onClick={() => setMode('magic-link')}
+                  onClick={() => { setMode('magic-link'); setError(null); }}
                   className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                     mode === 'magic-link' ? 'bg-primary text-white shadow-2xs' : 'text-on-surface-variant hover:text-on-surface'
                   }`}
@@ -121,7 +135,7 @@ export default function LoginPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMode('password')}
+                  onClick={() => { setMode('password'); setError(null); }}
                   className={`py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                     mode === 'password' ? 'bg-primary text-white shadow-2xs' : 'text-on-surface-variant hover:text-on-surface'
                   }`}
@@ -140,7 +154,7 @@ export default function LoginPage() {
                       type="email"
                       required
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => { setEmail(e.target.value); setError(null); }}
                       placeholder="you@example.com"
                       className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-outline/30 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
                     />
@@ -157,7 +171,7 @@ export default function LoginPage() {
                         required
                         minLength={6}
                         value={password}
-                        onChange={(e) => setPassword(e.target.value)}
+                        onChange={(e) => { setPassword(e.target.value); setError(null); }}
                         placeholder="••••••••"
                         className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-outline/30 text-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-primary"
                       />
@@ -189,7 +203,7 @@ export default function LoginPage() {
               {mode === 'password' && (
                 <button
                   type="button"
-                  onClick={() => setIsSignUp(!isSignUp)}
+                  onClick={() => { setIsSignUp(!isSignUp); setError(null); }}
                   className="w-full text-center text-xs text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
                 >
                   {isSignUp ? 'Already have an account? Sign in' : "Don't have an account? Sign up"}

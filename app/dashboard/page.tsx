@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Navbar } from '@/app/components/Navbar';
-import { Loader2, Plus, Zap } from 'lucide-react';
+import { Loader2, Plus, Trash2, Zap } from 'lucide-react';
 
 interface Project {
   id: string;
@@ -19,15 +19,25 @@ interface UserProfile {
   projects_created_count: number;
 }
 
+interface Design {
+  id: string;
+  project_id: string | null;
+  is_public: boolean;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [projects, setProjects] = useState<Project[]>([]);
+  const [designs, setDesigns] = useState<Design[]>([]);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [usage, setUsage] = useState({ used: 0, limit: 3 });
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<any>(null);
+  const hasLoadedRef = useRef(false);
 
   useEffect(() => {
+    if (hasLoadedRef.current) return;
+    hasLoadedRef.current = true;
     loadData();
   }, []);
 
@@ -54,23 +64,36 @@ export default function DashboardPage() {
         .eq('id', authUser.id)
         .single();
 
-      // If profile doesn't exist, create it
+      // If profile doesn't exist, create it. Upsert with ignoreDuplicates so a
+      // concurrent create (e.g. a second tab) no-ops instead of erroring on the
+      // primary-key conflict.
       if (profileError || !profile) {
         console.log('Creating user profile...');
         const { data: newProfile, error: insertError } = await supabase
           .from('user_profiles')
-          .insert({
-            id: authUser.id,
-            subscription_tier: 'free',
-            projects_created_count: 0,
-          })
+          .upsert(
+            {
+              id: authUser.id,
+              subscription_tier: 'free',
+              projects_created_count: 0,
+            },
+            { onConflict: 'id', ignoreDuplicates: true }
+          )
           .select()
-          .single();
+          .maybeSingle();
 
         if (insertError) {
           console.error('Failed to create profile:', insertError);
-        } else {
+        } else if (newProfile) {
           profile = newProfile;
+        } else {
+          // Upsert no-opped on conflict (another run already created it) — fetch it.
+          const { data: existingProfile } = await supabase
+            .from('user_profiles')
+            .select('subscription_tier, projects_created_count')
+            .eq('id', authUser.id)
+            .single();
+          profile = existingProfile;
         }
       }
 
@@ -129,6 +152,18 @@ export default function DashboardPage() {
         setProjects(projectsData);
       }
 
+      // Fetch designs so project cards and the stats row reflect real counts
+      // instead of the previous hardcoded zeros.
+      try {
+        const designsRes = await fetch('/api/designs');
+        if (designsRes.ok) {
+          const designsBody = await designsRes.json();
+          setDesigns(designsBody.designs ?? []);
+        }
+      } catch (designsError) {
+        console.error('Failed to load designs:', designsError);
+      }
+
       // Fetch current usage (free tier only)
       if (profile?.subscription_tier === 'free') {
         const now = new Date();
@@ -158,6 +193,22 @@ export default function DashboardPage() {
     router.push(`/builder?project_id=${projectId}`);
   };
 
+  const handleDeleteProject = async (projectId: string, projectName: string) => {
+    if (!confirm(`Delete "${projectName}"? Any saved designs stay in your account but are unlinked from this project.`)) {
+      return;
+    }
+    const supabase = createClient();
+    if (!supabase) return;
+
+    const { error } = await supabase.from('projects').delete().eq('id', projectId);
+    if (error) {
+      console.error('Failed to delete project:', error);
+      alert('Could not delete this project. Please try again.');
+      return;
+    }
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+  };
+
   const handleCreateProject = () => {
     if (userProfile?.subscription_tier === 'free' && projects.length >= 1) {
       alert('Free tier limited to 1 project. Upgrade to create more.');
@@ -165,14 +216,6 @@ export default function DashboardPage() {
     }
     // TODO: Open create project modal
     console.log('Create project');
-  };
-
-  const handleLogout = async () => {
-    const supabase = createClient();
-    if (supabase) {
-      await supabase.auth.signOut();
-      router.push('/');
-    }
   };
 
   if (loading) {
@@ -185,22 +228,17 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen flex flex-col bg-surface text-on-surface">
-      <Navbar onOpenVisualizer={() => {}} onNavigateToStudio={() => {}} />
+      <Navbar
+        onOpenVisualizer={() => router.push('/builder')}
+        onNavigateToStudio={() => router.push('/builder')}
+      />
 
       <main className="flex-1">
         <div className="max-w-6xl mx-auto px-6 py-12">
           {/* Header */}
-          <div className="flex items-center justify-between mb-12">
-            <div>
-              <h1 className="text-4xl font-serif-display font-bold mb-2">Your Yard Projects</h1>
-              <p className="text-on-surface-variant">Create a new project to explore designs for different areas of your yard</p>
-            </div>
-            <button
-              onClick={handleLogout}
-              className="text-sm text-on-surface-variant hover:text-primary transition-colors"
-            >
-              Logout
-            </button>
+          <div className="mb-12">
+            <h1 className="text-4xl font-serif-display font-bold mb-2">Your Yard Projects</h1>
+            <p className="text-on-surface-variant">Create a new project to explore designs for different areas of your yard</p>
           </div>
 
           {/* Usage Meter (Free Tier) */}
@@ -229,14 +267,25 @@ export default function DashboardPage() {
 
           {/* Projects Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {projects.map((project) => (
-              <div key={project.id} className="bg-white border border-outline/30 rounded-2xl overflow-hidden hover:shadow-lg transition-shadow">
+            {projects.map((project) => {
+              const designCount = designs.filter((d) => d.project_id === project.id).length;
+              return (
+              <div key={project.id} className="relative bg-white border border-outline/30 rounded-2xl overflow-hidden hover:shadow-lg transition-shadow">
+                <button
+                  onClick={() => handleDeleteProject(project.id, project.project_name)}
+                  title="Delete project"
+                  className="absolute top-3 right-3 z-10 p-2 rounded-lg bg-white/90 text-on-surface-variant hover:text-error hover:bg-white transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
                 <div className="h-40 bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center text-4xl text-primary/40">
                   🏡
                 </div>
                 <div className="p-6">
                   <h3 className="font-bold text-lg mb-1">{project.project_name}</h3>
-                  <p className="text-sm text-on-surface-variant mb-4">{project.space_type || 'Yard project'}</p>
+                  <p className="text-sm text-on-surface-variant mb-4">
+                    {project.space_type || 'Yard project'} · {designCount} {designCount === 1 ? 'design' : 'designs'}
+                  </p>
                   <div className="flex gap-3">
                     <button
                       onClick={() => handleOpenProject(project.id)}
@@ -250,7 +299,8 @@ export default function DashboardPage() {
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {/* Create New Project Card */}
             <button
@@ -270,11 +320,11 @@ export default function DashboardPage() {
               <p className="text-sm text-on-surface-variant">Total Projects</p>
             </div>
             <div className="bg-white border border-outline/30 rounded-2xl p-6 text-center">
-              <div className="text-4xl font-bold text-primary mb-2">0</div>
+              <div className="text-4xl font-bold text-primary mb-2">{designs.length}</div>
               <p className="text-sm text-on-surface-variant">Design Concepts</p>
             </div>
             <div className="bg-white border border-outline/30 rounded-2xl p-6 text-center">
-              <div className="text-4xl font-bold text-primary mb-2">0</div>
+              <div className="text-4xl font-bold text-primary mb-2">{designs.filter((d) => d.is_public).length}</div>
               <p className="text-sm text-on-surface-variant">Ready to Share</p>
             </div>
           </div>

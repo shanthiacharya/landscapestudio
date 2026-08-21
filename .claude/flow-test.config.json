@@ -1,0 +1,27 @@
+{
+  "app_name": "LandscapeAI",
+  "base_url": "http://localhost:3000",
+  "dev_server": "landscapeai",
+  "persona": "first-time homeowner planning a yard renovation, has never used the site before",
+  "flows": [
+    {
+      "name": "signup",
+      "entry": "Click 'Sign In' in the navbar, then use the sign-up toggle to create a new account",
+      "success_indicator": "Redirected to /dashboard with a new profile and default project created",
+      "notes": "Test both the Magic Link and Password tabs. Watch for email validation rejecting valid addresses and for rate-limit errors."
+    },
+    {
+      "name": "core_feature",
+      "entry": "From the home page, click 'Start Designing Free', then use 'Try a sample yard' to skip the upload step",
+      "success_indicator": "3D render, 2D CAD blueprint, plant list, and itemized cost estimate are all viewable, and the PDF download works",
+      "notes": "Check whether results are gated behind login or usable before signing in."
+    },
+    {
+      "name": "pricing_clarity",
+      "entry": "From the home page, click the 'Pricing' nav link",
+      "success_indicator": "Persona can state in one sentence what free vs. paid unlocks, without re-reading",
+      "notes": "Watch for redundant/duplicate pricing sections or unclear tier differences."
+    }
+  ],
+  "compare_previous": true
+}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Link,
   FolderClock,
@@ -120,10 +120,12 @@ const SAMPLE_PAST_IMAGES: SamplePastImage[] = [
 
 interface UnifiedLandscapeStudioProps {
   onBackToHome?: () => void;
+  projectId?: string;
 }
 
 export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   onBackToHome,
+  projectId,
 }) => {
   const router = useRouter();
   const { user } = useAuth();
@@ -195,6 +197,45 @@ export const UnifiedLandscapeStudio: React.FC<UnifiedLandscapeStudioProps> = ({
   const [selectedPlant, setSelectedPlant] = useState<PlantItem | null>(null);
   const [selectedHardscape, setSelectedHardscape] = useState<HardscapeItem | null>(null);
   const [plantFilter, setPlantFilter] = useState<'all' | 'low' | 'medium'>('all');
+
+  // If opened from a dashboard project, load that project's most recent saved
+  // design instead of showing a blank canvas. No "before" photo is persisted
+  // with a saved design, so selectedImage (the results-view gate) reuses the
+  // render — there's nothing else to show there for a reload.
+  const hasLoadedProjectRef = useRef(false);
+  useEffect(() => {
+    if (!projectId || hasLoadedProjectRef.current) return;
+    hasLoadedProjectRef.current = true;
+    (async () => {
+      try {
+        const res = await fetch(`/api/designs?project_id=${projectId}`);
+        if (!res.ok) return;
+        const body = await res.json();
+        const latest = body.designs?.[0];
+        if (!latest) return;
+
+        setExpertDesign(latest.design_data);
+        setRenderedImageUrl(latest.render_image_url);
+        setSelectedImage(latest.render_image_url);
+        setSavedDesignId(latest.id);
+        setIsDesignPublic(Boolean(latest.is_public));
+
+        const params = latest.input_params;
+        if (params) {
+          if (params.mood) setStyle(params.mood);
+          if (params.length) setLength(params.length);
+          if (params.width) setWidth(params.width);
+          if (params.sun_exposure) setSunExposure(params.sun_exposure);
+          if (params.zip) setZip(params.zip);
+          if (params.maintenance_tolerance) setMaintenanceTolerance(params.maintenance_tolerance);
+          if (params.yard_users) setYardUsers(params.yard_users);
+          if (params.budget !== undefined) setBudget(params.budget);
+        }
+      } catch (err) {
+        console.error('Failed to load saved project design:', err);
+      }
+    })();
+  }, [projectId]);
 
   // Step Progress Handler for Uploads
   // Loads a photo into the canvas. Nothing is uploaded anywhere and no
@@ -679,6 +720,7 @@ Light the scene with warm golden-hour lighting, soft natural sun, and an invitin
           design_data: expertDesign,
           input_params: { mood: style, length, width, sun_exposure: sunExposure, zip, maintenance_tolerance: maintenanceTolerance, yard_users: yardUsers, budget },
           render_image_url: renderedImageUrl,
+          project_id: projectId ?? null,
         }),
       });
       if (!res.ok) {

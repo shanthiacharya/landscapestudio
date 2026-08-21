@@ -65,9 +65,9 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenVisualizer, onNavigateToSt
               <Sparkles className="w-3.5 h-3.5" />
               Studio Engine
             </button>
-            <a href="#pricing" className="hover:text-primary transition-colors py-1">
+            <Link href="/pricing" className="hover:text-primary transition-colors py-1">
               Pricing
-            </a>
+            </Link>
             <a href="#faq" className="hover:text-primary transition-colors py-1">
               FAQ
             </a>
@@ -104,7 +104,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenVisualizer, onNavigateToSt
             onClick={handleStudioClick}
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-white text-xs font-semibold hover:bg-primary-container transition-all shadow-sm hover:shadow-md active:scale-98 cursor-pointer"
           >
-            <span>Start Designing Free</span>
+            <span>{user ? 'Go to Studio' : 'Start Designing Free'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

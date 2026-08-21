@@ -1,6 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
 
-export async function GET() {
+export async function GET(req: Request) {
   const supabase = await createClient();
   if (!supabase) {
     return Response.json({ error: 'Persistence is not configured yet.' }, { status: 503 });
@@ -11,10 +11,18 @@ export async function GET() {
     return Response.json({ error: 'Not signed in.' }, { status: 401 });
   }
 
-  const { data, error } = await supabase
+  const projectId = new URL(req.url).searchParams.get('project_id');
+
+  let query = supabase
     .from('designs')
     .select('*')
     .order('created_at', { ascending: false });
+
+  if (projectId) {
+    query = query.eq('project_id', projectId);
+  }
+
+  const { data, error } = await query;
 
   if (error) {
     console.error('Failed to list designs:', error);
@@ -48,6 +56,7 @@ export async function POST(req: Request) {
       design_data: body.design_data,
       input_params: body.input_params ?? null,
       render_image_url: body.render_image_url ?? null,
+      project_id: body.project_id ?? null,
     })
     .select()
     .single();
