@@ -69,25 +69,83 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=...    # required for auth/persistence — the ano
 
 ### One-time Supabase setup (run once in the Supabase SQL Editor)
 
+Three tables back the app: `designs`, `projects`, and `user_profiles`. None of this existed in
+one place before — it's reconstructed here from what the code actually reads/writes across
+`app/api/designs/`, `app/dashboard/page.tsx`, `app/login/page.tsx`, and `lib/hooks/useConceptUsage.ts`,
+plus the RLS policies confirmed working (or fixed) live against the actual project in
+2026-08-21's session — this is the real, current contract, not the original design.
+
 ```sql
+-- designs: one row per saved/generated design, optionally attached to a dashboard project
 create table public.designs (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
+  project_id uuid references public.projects(id) on delete set null,
   design_name text not null,
   design_data jsonb not null,
   input_params jsonb,
   render_image_url text,
+  is_public boolean not null default false,
   created_at timestamptz not null default now()
 );
 
 alter table public.designs enable row level security;
 
 create policy "select own designs" on public.designs for select using (auth.uid() = user_id);
+-- required for the public share link (/design/[id]) to work for signed-out visitors
+create policy "select public designs" on public.designs for select using (is_public = true);
 create policy "insert own designs" on public.designs for insert with check (auth.uid() = user_id);
+create policy "update own designs" on public.designs for update using (auth.uid() = user_id);
 create policy "delete own designs" on public.designs for delete using (auth.uid() = user_id);
+
+-- projects: dashboard "Yard Projects" — named areas of a user's yard
+create table public.projects (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  project_name text not null,
+  space_type text,
+  yard_size text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.projects enable row level security;
+
+create policy "select own projects" on public.projects for select using (auth.uid() = user_id);
+create policy "insert own projects" on public.projects for insert with check (auth.uid() = user_id);
+create policy "delete own projects" on public.projects for delete using (auth.uid() = user_id);
+
+-- user_profiles: subscription tier, lazily created on first dashboard load
+create table public.user_profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  subscription_tier text not null default 'free',
+  projects_created_count integer not null default 0
+);
+
+alter table public.user_profiles enable row level security;
+
+create policy "select own profile" on public.user_profiles for select using (auth.uid() = id);
+create policy "insert own profile" on public.user_profiles for insert with check (auth.uid() = id);
+create policy "update own profile" on public.user_profiles for update using (auth.uid() = id) with check (auth.uid() = id);
 ```
 
-Without this table, `/api/designs` returns a 500 on save/list — the rest of the app (including sign-in itself) still works.
+Without these tables, sign-in still works but `/api/designs` returns a 500 on save/list, and the
+dashboard's lazy-create logic (`app/dashboard/page.tsx`) fails with a row-level-security error on
+first load — this was an actual bug found and fixed live: `user_profiles` was missing its INSERT
+policy entirely, so every first-time profile creation failed with Postgres error `42501`.
+
+### Production email (custom SMTP)
+
+Supabase's default built-in mailer caps out at roughly 2–4 emails/hour — fine for a couple of
+manual test signups, but it will silently block real signup/magic-link volume in production
+(surfaces as `over_email_send_rate_limit`, mapped to a friendly message in `app/login/page.tsx`,
+but the underlying send is still blocked). Before shipping:
+
+1. Supabase Dashboard → **Authentication → Settings → SMTP Settings** → enable Custom SMTP.
+2. Any transactional email provider works (Resend, Postmark, SendGrid, SES). To skip domain
+   verification entirely for a quick start, Resend's own pre-verified sender needs no setup:
+   host `smtp.resend.com`, port `465`, username `resend`, password = a Resend API key, sender
+   email `onboarding@resend.dev`.
+3. Swap in a branded sender address once a real domain is verified with the provider.
 
 ---
 
